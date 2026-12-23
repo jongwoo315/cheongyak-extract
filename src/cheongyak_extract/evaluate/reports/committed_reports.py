@@ -76,6 +76,34 @@ def parse_extract_new_report(markdown: str) -> ExtractNewReport:
     return ExtractNewReport(counts, right_by_field, wrong_cells)
 
 
+def parse_wrong_cell_values(markdown: str) -> dict[tuple[str, str], str | None]:
+    """extract-new.md 「틀리게 채운 칸」 표의 추출값 열을 읽는다.
+
+    Returns:
+        (공고, 필드) -> LLM이 채운 값.
+
+    Raises:
+        ReportFormatError: 표가 없거나 열 수가 다를 때.
+    """
+    table = _require_match(
+        re.search(r"틀리게 채운 칸:\n(.*?)\n토큰:", markdown, re.S), "틀리게 채운 칸 표"
+    )[1]
+    values: dict[tuple[str, str], str | None] = {}
+    # splitlines()는 \r·\x0c 같은 글자에서도 잘라 추출값이 끊긴다
+    for line in table.split("\n"):
+        if not re.match(r"\| \d{10} \| ", line):
+            continue
+        columns = re.split(r"(?<!\\) \| ", line.removeprefix("| ").removesuffix(" |"))
+        if len(columns) != 6:
+            raise ReportFormatError(
+                f"틀리게 채운 칸 표의 열이 {len(columns)}개다. 6개여야 한다: {line[:60]}"
+            )
+        pbno, field, _, cell = columns[:4]
+        value = cell.replace("\\|", "|").replace(" ⏎ ", "\n")
+        values[(pbno, field)] = None if value == "—" else value
+    return values
+
+
 def parse_extract_tune_report(markdown: str) -> StateCounts:
     """extract-tune.md `## 수정마다 한 줄` 표의 마지막 C안 줄을 읽는다.
 

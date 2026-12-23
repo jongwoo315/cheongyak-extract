@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from cheongyak_extract import __main__ as cli
@@ -6,7 +8,9 @@ from cheongyak_extract.evaluate.metrics import FieldMetrics
 from cheongyak_extract.evaluate.pipeline import EvalPipeline, EvalResult
 from cheongyak_extract.models import SkippedNotice
 from cheongyak_extract.pdf_only.evaluator import PdfFieldEvaluator
-from cheongyak_extract.truth_check import Checked
+from cheongyak_extract.source_check.judge_file import JudgeRow
+from cheongyak_extract.source_check.source_checker import SourceChecker
+from cheongyak_extract.source_check.truth_cells import TruthCheckResult
 
 ASK = object()
 
@@ -223,14 +227,15 @@ def test_check_raw_exits_1_when_a_pdf_does_not_open(monkeypatch):
 def test_check_truth_command_makes_no_client_and_passes_paths(monkeypatch):
     calls = []
 
-    def spy(pbnos, raw_dir, labels_path, md, out):
-        calls.append((len(pbnos), str(raw_dir), str(labels_path), str(md), str(out)))
-        return Checked([], [], [])
+    def spy(checker, out):
+        paths = (checker.raw_dir, checker.labels_path, checker.extract_new_path, out)
+        calls.append((len(checker.pbnos), *map(str, paths)))
+        return TruthCheckResult([], [], [])
 
     def no_network(*a, **k):
         raise AssertionError("check-truth는 청약홈·OpenAI에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "run_check", spy)
+    monkeypatch.setattr(SourceChecker, "check_truth", spy)
     monkeypatch.setattr(cli, "open_client", no_network)
     monkeypatch.setattr(cli, "LlmAsk", no_network)
     monkeypatch.setattr(
@@ -256,17 +261,19 @@ def test_check_truth_exits_1_with_a_message_when_it_cannot_compare(monkeypatch, 
         raise error
 
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_check", boom)
+    monkeypatch.setattr(SourceChecker, "check_truth", boom)
     assert cli.main(["check-truth"]) == 1
     assert "대조할 수 없다" in capsys.readouterr().err
 
 
 def test_check_truth_exits_1_when_a_quote_is_not_found(monkeypatch, capsys):
-    from cheongyak_extract.truth_check import Cell
+    from cheongyak_extract.source_check.truth_cells import TruthCell
 
-    ungrounded = Cell("2026000001", "공급규모", "100", "100", 2, "없는 문장", None, True, True)
+    ungrounded = TruthCell("2026000001", "공급규모", "100", "100", 2, "없는 문장", None, True, True)
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_check", lambda *a, **k: Checked([ungrounded], [], []))
+    monkeypatch.setattr(
+        SourceChecker, "check_truth", lambda *a, **k: TruthCheckResult([ungrounded], [], [])
+    )
     assert cli.main(["check-truth"]) == 1
     assert capsys.readouterr().out.strip() == "정규화 뒤 같은 칸 1/1, 근거를 못 찾은 칸 1"
 
@@ -373,23 +380,24 @@ def test_check_pdf_labels_makes_no_llm_and_exits_1_on_a_flagged_cell(monkeypatch
 
 
 def judged(rows=(), total=160, bad=(), dropped=()):
-    from cheongyak_extract.truth_check import Judged
+    from cheongyak_extract.source_check.judge_file import JudgeResult
 
-    return Judged(list(rows), total, list(bad), list(dropped))
+    return JudgeResult(list(rows), total, list(bad), list(dropped))
 
 
 def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, capsys):
     calls = []
 
-    def spy(pbnos, raw_dir, labels_path, md, judge, out):
-        calls.append((len(pbnos), *map(str, (raw_dir, labels_path, md, judge, out))))
-        row = {"jw": None, "html": "a", "pdf": "b", "quote": "q", "page": 1, "llm": "a"}
-        return judged([row, row, {**row, "pdf": None, "quote": None, "page": None}])
+    def spy(checker, judge, out):
+        paths = (checker.raw_dir, checker.labels_path, checker.extract_new_path, judge, out)
+        calls.append((len(checker.pbnos), *map(str, paths)))
+        row = JudgeRow("p", "f", html="a", pdf="b", quote="q", page=1, llm="a")
+        return judged([row, row, replace(row, pdf=None, quote=None, page=None)])
 
     def no_network(*a, **k):
         raise AssertionError("judge-source는 청약홈·OpenAI에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "run_judge", spy)
+    monkeypatch.setattr(SourceChecker, "judge_sources", spy)
     monkeypatch.setattr(cli, "open_client", no_network)
     monkeypatch.setattr(cli, "LlmAsk", no_network)
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001", "2026000002"])
@@ -412,8 +420,10 @@ def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, caps
 
 def test_judge_source_prints_the_dropped_cell_count(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    dropped = [{"pbno": "2026000443", "field": "공급위치"}] * 3
-    monkeypatch.setattr(cli, "run_judge", lambda *a: judged(total=160, dropped=dropped))
+    dropped = [JudgeRow("2026000443", "공급위치", None, None, None, None, None)] * 3
+    monkeypatch.setattr(
+        SourceChecker, "judge_sources", lambda *a: judged(total=160, dropped=dropped)
+    )
     assert cli.main(["judge-source"]) == 0
     assert "정규화로 빠진 칸 3" in capsys.readouterr().out
 
@@ -421,7 +431,9 @@ def test_judge_source_prints_the_dropped_cell_count(monkeypatch, capsys):
 def test_judge_source_passes_the_out_path(monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_judge", lambda *a: seen.append(str(a[-1])) or judged())
+    monkeypatch.setattr(
+        SourceChecker, "judge_sources", lambda *a: seen.append(str(a[-1])) or judged()
+    )
     assert cli.main(["judge-source", "--out", "/tmp/x.md"]) == 0
     assert seen == ["/tmp/x.md"]
 
@@ -434,12 +446,16 @@ def test_judge_source_exits_1_with_a_message_when_it_cannot_judge(monkeypatch, c
         raise error
 
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_judge", boom)
+    monkeypatch.setattr(SourceChecker, "judge_sources", boom)
     assert cli.main(["judge-source"]) == 1
     assert "판정 파일을 만들 수 없다" in capsys.readouterr().err
 
 
 def test_judge_source_exits_1_when_a_quote_is_not_found(monkeypatch):
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_judge", lambda *a: judged(bad=[{"jw": None}]))
+    monkeypatch.setattr(
+        SourceChecker,
+        "judge_sources",
+        lambda *a: judged(bad=[JudgeRow("p", "f", None, None, None, None, None)]),
+    )
     assert cli.main(["judge-source"]) == 1

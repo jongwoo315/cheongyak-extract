@@ -16,7 +16,7 @@ from cheongyak_extract.pdf_only.reports.resident_bound import (
     write_comparison_report,
     write_snapshots,
 )
-from cheongyak_extract.truth_check import missing_material, run_check, run_judge
+from cheongyak_extract.source_check.source_checker import SourceChecker
 
 RAW_DIR = Path("data/raw")
 LLM_CACHE = Path("data/llm")
@@ -153,31 +153,33 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "check-truth":
         try:
-            checked = run_check(_new_pbnos(), RAW_DIR, args.labels, EXTRACT_NEW, args.out)
+            checked = SourceChecker(_new_pbnos(), RAW_DIR, args.labels, EXTRACT_NEW).check_truth(
+                args.out
+            )
         except (ValueError, OSError, RuntimeError) as e:  # RuntimeError는 pymupdf가 PDF를 못 열 때
             print(f"대조할 수 없다: {e}", file=sys.stderr)
             return 1
-        same = sum(c.same for c in checked.cells)
-        bad = sum(c.ungrounded for c in checked.cells)
+        same = sum(c.is_same for c in checked.cells)
+        bad = sum(c.is_ungrounded for c in checked.cells)
         print(f"정규화 뒤 같은 칸 {same}/{len(checked.cells)}, 근거를 못 찾은 칸 {bad}")
         return 0 if not bad else 1
 
     if args.cmd == "judge-source":
         try:
-            judged = run_judge(
-                _new_pbnos(), RAW_DIR, args.labels, EXTRACT_NEW, args.judge, args.out
+            judged = SourceChecker(_new_pbnos(), RAW_DIR, args.labels, EXTRACT_NEW).judge_sources(
+                args.judge, args.out
             )
         except (ValueError, OSError, RuntimeError) as e:  # jw 값이 틀렸거나 파일·PDF를 못 읽는다
             print(f"판정 파일을 만들 수 없다: {e}", file=sys.stderr)
             return 1
-        pending = sum(r["jw"] is None for r in judged.rows)
+        pending = sum(r.jw is None for r in judged.rows)
         print(
             f"판정할 칸 {len(judged.rows)}/{judged.total}, 정규화로 빠진 칸 {len(judged.dropped)}, "
             f"판정 전 {pending}, "
-            f"재료가 빠진 칸 {sum(map(missing_material, judged.rows))}, "
-            f"근거를 못 찾은 칸 {len(judged.bad)}"
+            f"재료가 빠진 칸 {sum(r.has_missing_material for r in judged.rows)}, "
+            f"근거를 못 찾은 칸 {len(judged.ungrounded)}"
         )
-        return 0 if not judged.bad else 1
+        return 0 if not judged.ungrounded else 1
 
     if args.cmd == "check-raw":
         found = check_raw_dir(RAW_DIR, args.out)

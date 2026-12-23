@@ -33,3 +33,8 @@ def format_count_share(count: int, total: int, decimals: int = 1) -> str:
         decimals: 비율의 소수점 아래 자릿수.
     """
     return f"{count} ({count / total:.{decimals}%})" if total else f"{count} (—)"
+
+
+def format_ratio(count: int, total: int) -> str:
+    """`136/160 (85.0%)`처럼 분자/분모와 비율을 쓴다. total이 0이면 비율은 `—`다."""
+    return f"{count}/{total} ({count / total:.1%})" if total else f"{count}/{total} (—)"
