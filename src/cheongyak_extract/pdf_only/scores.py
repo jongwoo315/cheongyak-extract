@@ -61,7 +61,16 @@ class PdfEvalResult:
 
 
 def judge_pdf_cell(field: str, truth: str | None, value: str | None) -> str:
-    """정답과 LLM 값을 정규형으로 맞춰 본 칸 상태."""
+    """정답과 LLM 값을 정규형으로 맞춰 본 칸 상태.
+
+    Args:
+        field: 필드 이름.
+        truth: 정답. 공고문에 없으면 None.
+        value: LLM이 준 값.
+
+    Returns:
+        칸 상태 다섯 중 하나.
+    """
     if truth is None:
         return NULL_BLANK if is_blank(value) else NULL_FILLED
     if is_blank(value):

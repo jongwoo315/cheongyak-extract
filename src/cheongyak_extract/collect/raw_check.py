@@ -44,7 +44,14 @@ def check_raw_dir(raw_dir: Path, report_path: Path) -> RawDirSummary:
 
 
 def summarize_raw_dir(raw_dir: Path) -> RawDirSummary:
-    """raw_dir 아래 공고 폴더를 하나씩 열어 상태별로 나눈다. 폴더가 없으면 빈 결과다."""
+    """raw_dir 아래 공고 폴더를 하나씩 열어 상태별로 나눈다. 폴더가 없으면 빈 결과다.
+
+    Args:
+        raw_dir: 공고 폴더들이 있는 폴더(data/raw).
+
+    Returns:
+        상태별로 나눈 공고.
+    """
     notice_dirs = (
         sorted(path for path in raw_dir.iterdir() if path.is_dir()) if raw_dir.is_dir() else []
     )
@@ -72,7 +79,14 @@ def _explain_missing_pdf(notice_dir: Path) -> str:
 
 
 def render_summary(summary: RawDirSummary) -> str:
-    """상태별 공고 수와 문제가 있는 공고 표를 markdown으로 만든다."""
+    """상태별 공고 수와 문제가 있는 공고 표를 markdown으로 만든다.
+
+    Args:
+        summary: 상태별로 나눈 공고.
+
+    Returns:
+        리포트 글.
+    """
     lines = [
         "# data/raw 확인",
         "",

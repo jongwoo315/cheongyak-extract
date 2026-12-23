@@ -22,8 +22,8 @@ from cheongyak_extract.source_check.truth_cells import (
     RereadCell,
     TruthCell,
     TruthCheckResult,
-    compare_with_pdf_labels,
     find_cause,
+    match_pdf_labels,
     reread_with_pdf,
 )
 from pdfs import make_pdf
@@ -48,7 +48,7 @@ def labels(**over):
 
 
 def run(lab, fields=FIELDS, cells=3, truth=TRUTH, pages=PAGES):
-    return compare_with_pdf_labels(lab, truth, pages, fields, cells)
+    return match_pdf_labels(lab, truth, pages, fields, cells)
 
 
 def by_field(result):
@@ -133,7 +133,7 @@ def test_cell_count_must_match_expected():
     with pytest.raises(ValueError, match="160"):
         run(labels(), cells=160)
     with pytest.raises(ValueError, match="0"):
-        compare_with_pdf_labels({}, {}, {}, FIELDS, 3)
+        match_pdf_labels({}, {}, {}, FIELDS, 3)
 
 
 # ---- Task 2: 리포트와 명령 ----
@@ -289,7 +289,7 @@ def test_llm_values_rejects_a_row_that_does_not_split_into_six_columns():
 @pytest.mark.parametrize("bad", [[], {PB: []}])
 def test_labels_with_the_wrong_shape_raise_value_error(bad):
     with pytest.raises(ValueError, match="객체"):
-        compare_with_pdf_labels(bad, TRUTH, PAGES, FIELDS, 3)
+        match_pdf_labels(bad, TRUTH, PAGES, FIELDS, 3)
 
 
 def test_run_check_raises_when_the_wrong_cell_table_loses_a_row(tmp_path):

@@ -3,6 +3,7 @@
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 import httpx
@@ -113,7 +114,7 @@ class EvalPipeline:
         self, title: str, docs_by_mode: dict[str, list[Doc]], skipped: list[SkippedNotice]
     ) -> EvalResult:
         """리포트를 파일로 쓰고 화면에도 찍는다."""
-        docs = [doc for mode_docs in docs_by_mode.values() for doc in mode_docs]
+        docs = list(chain.from_iterable(docs_by_mode.values()))
         markdown = self._render_report(title, docs_by_mode, skipped)
         write_text_file(self.report_path, markdown)
         print(markdown)
@@ -123,7 +124,7 @@ class EvalPipeline:
         self, title: str, docs_by_mode: dict[str, list[Doc]], skipped: list[SkippedNotice]
     ) -> str:
         """맨 위 공고 목록, 텍스트 방식 비교, 방식마다 한 절, 건너뛴 공고 순서로 쓴다."""
-        pbnos = list(dict.fromkeys(doc.pbno for docs in docs_by_mode.values() for doc in docs))
+        pbnos = list(dict.fromkeys(doc.pbno for doc in chain.from_iterable(docs_by_mode.values())))
         parts = [f"# {title}\n\n공고 {len(pbnos)}건: {', '.join(pbnos)}\n\n"]
         if self.ask is None:
             parts.append("추출: 정규식(regex_extract). LLM을 부르지 않았다.\n\n")

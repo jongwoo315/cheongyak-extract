@@ -81,11 +81,9 @@ class ResidentBlockFinder:
         """
         self._pages = pages
         # 쪽을 넘는 묶음을 찾으려고 모든 쪽의 줄을 한 목록으로 잇는다
-        self._lines = [
-            _PageLine(page_number, line)
-            for page_number, page in enumerate(pages, start=1)
-            for line in page.split("\n")
-        ]
+        self._lines: list[_PageLine] = []
+        for page_number, page in enumerate(pages, start=1):
+            self._lines += [_PageLine(page_number, line) for line in page.split("\n")]
 
     def find(self) -> ResidentBlock | None:
         """규칙 1 -> 2 -> 3 순서로 처음 걸리는 묶음을 찾는다.

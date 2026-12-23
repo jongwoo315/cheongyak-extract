@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from cheongyak_extract.constants import PDF_FIELDS, RESALE, RESIDENT
@@ -57,7 +58,7 @@ def check_pdf_labels(
         for path, label_set in ((tune_path, TUNE_SET), (test_path, TEST_SET))
     ]
     write_label_report(raw_dir, readable_pbnos, label_files, report_path)
-    return [cell for label_file in label_files for cell in label_file.cells]
+    return list(chain.from_iterable(label_file.cells for label_file in label_files))
 
 
 def write_label_report(
@@ -72,11 +73,9 @@ def write_label_report(
         report_path: 요약을 쓸 경로.
     """
     # 정답 파일에 든 공고는 이미 읽었으므로 다시 읽지 않는다
-    labelled_pages = {
-        pbno: pages
-        for label_file in label_files
-        for pbno, pages in label_file.pages_by_pbno.items()
-    }
+    labelled_pages: dict[str, list[str]] = {}
+    for label_file in label_files:
+        labelled_pages.update(label_file.pages_by_pbno)
     rule_by_pbno: dict[str, int | None] = {}
     whole_text_notices: list[WholeTextNotice] = []
     for pbno in readable_pbnos:
@@ -114,7 +113,7 @@ class LabelReport:
         self._label_files = label_files
         self._rule_by_pbno = rule_by_pbno
         self._whole_text_notices = whole_text_notices
-        self._cells = [cell for label_file in label_files for cell in label_file.cells]
+        self._cells = list(chain.from_iterable(label_file.cells for label_file in label_files))
         self._flagged = [cell for cell in self._cells if cell.problems]
 
     def render(self) -> str:
@@ -154,17 +153,19 @@ class LabelReport:
         joined_resale = sum(
             cell.field == RESALE and "," in (cell.value or "") for cell in self._cells
         )
-        found = Counter(rule for rule in self._rule_by_pbno.values() if rule is not None)
-        found_by_rule = " · ".join(f"규칙 {rule} {found[rule]}건" for rule in (1, 2, 3))
+        rule_counts = Counter(rule for rule in self._rule_by_pbno.values() if rule is not None)
+        notices_by_rule = " · ".join(f"규칙 {rule} {rule_counts[rule]}건" for rule in (1, 2, 3))
         whole_pbnos = ", ".join(notice.pbno for notice in self._whole_text_notices)
-        labelled_pbnos = {pbno for file in self._label_files for pbno in file.pages_by_pbno}
+        labelled_pbnos = set(
+            chain.from_iterable(label_file.pages_by_pbno for label_file in self._label_files)
+        )
         with_block = sum(self._has_block(pbno) for pbno in labelled_pbnos)
         return (
             f"- 값이 있는 칸 {filled}개, null 칸 {null}개\n"
             f"- 정답 검사에 걸린 칸 {flagged}개\n"
             f"- 주택형마다 전매제한이 달라 `,`로 이은 칸 {joined_resale}개\n"
             f"- PDF 텍스트가 있는 공고 {len(self._rule_by_pbno)}건 중 "
-            f"묶음을 찾은 공고 {found.total()}건: {found_by_rule}\n"
+            f"묶음을 찾은 공고 {rule_counts.total()}건: {notices_by_rule}\n"
             "- 세 규칙 모두 묶음을 못 찾아 PDF 전체를 넘기는 공고 "
             f"{len(self._whole_text_notices)}건{': ' if whole_pbnos else ''}{whole_pbnos}\n"
             f"- 정답 파일의 공고 {len(labelled_pbnos)}건 중 묶음이 있는 공고 {with_block}건"
@@ -185,7 +186,8 @@ class LabelReport:
     def _render_problem_counts(self) -> str:
         # 「숫자가 quote에 없음: 150」은 숫자와 상관없이 한 사유로 센다
         counts = Counter(
-            problem.split(":")[0] for cell in self._flagged for problem in cell.problems
+            problem.split(":")[0]
+            for problem in chain.from_iterable(cell.problems for cell in self._flagged)
         )
         return render_table(("사유", "칸 수"), sorted(counts.items())) if counts else "없음\n"
 
@@ -235,7 +237,14 @@ class LabelReport:
 
 
 def render_problem_table(flagged: list[LabelCell]) -> str:
-    """정답 검사에 걸린 칸을 한 줄씩 쓴다. 없으면 「없음」이라고 쓴다."""
+    """정답 검사에 걸린 칸을 한 줄씩 쓴다. 없으면 「없음」이라고 쓴다.
+
+    Args:
+        flagged: 검사에 걸린 칸.
+
+    Returns:
+        markdown 표.
+    """
     if not flagged:
         return "없음\n"
     rows = [

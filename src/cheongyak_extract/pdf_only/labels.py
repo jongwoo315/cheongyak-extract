@@ -53,7 +53,14 @@ class LabelSet:
     cell_count: int
 
     def pick_split(self, readable_pbnos: list[str]) -> NoticeSplit:
-        """이 파일에 들어 있어야 할 공고를 다시 뽑는다."""
+        """이 파일에 들어 있어야 할 공고를 다시 뽑는다.
+
+        Args:
+            readable_pbnos: PDF에 텍스트가 있는 공고 번호.
+
+        Returns:
+            다시 뽑은 공고.
+        """
         first_split = pick_notices(readable_pbnos)
         if self == TUNE_SET:
             return first_split

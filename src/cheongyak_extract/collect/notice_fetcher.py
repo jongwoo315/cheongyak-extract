@@ -49,11 +49,6 @@ class FetchResult:
     retries: dict[str, int] = field(default_factory=dict)
 
 
-def open_client() -> httpx.Client:
-    """청약홈에 요청을 보낼 HTTP 클라이언트를 연다."""
-    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True)
-
-
 class NoticeFetcher:
     """청약홈에서 공고를 받아 raw_dir/<공고번호>/에 쓴다.
 
@@ -260,3 +255,8 @@ class NoticeFetcher:
             response.raise_for_status()
             return response
         raise AssertionError("unreachable")  # 마지막 시도는 위에서 돌려주거나 던진다
+
+
+def open_client() -> httpx.Client:
+    """청약홈에 요청을 보낼 HTTP 클라이언트를 연다."""
+    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True)

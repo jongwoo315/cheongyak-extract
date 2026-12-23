@@ -46,14 +46,28 @@ class BlockSnapshot:
 
     @classmethod
     def from_block(cls, block: ResidentBlock | None) -> "BlockSnapshot":
-        """묶음을 재서 만든다."""
+        """묶음을 재서 만든다.
+
+        Args:
+            block: 고른 묶음. 못 찾았으면 None.
+
+        Returns:
+            잰 값.
+        """
         if block is None:
             return cls(rule=None, page=None, chars=0, lines=0, text="")
         text_line_count = sum(bool(line.strip()) for line in block.text.split("\n"))
         return cls(block.rule, block.page, len(block.text), text_line_count, block.text)
 
     def is_same_block(self, other: "BlockSnapshot") -> bool:
-        """규칙·쪽·본문이 모두 같으면 True."""
+        """규칙·쪽·본문이 모두 같으면 True.
+
+        Args:
+            other: 맞춰 볼 다른 값.
+
+        Returns:
+            같은 묶음이면 True.
+        """
         return (self.rule, self.page, self.text) == (other.rule, other.page, other.text)
 
     def describe(self) -> str:
@@ -103,7 +117,14 @@ def write_comparison_report(
 
 
 def measure_blocks(pages_by_pbno: dict[str, list[str]]) -> dict[str, BlockSnapshot]:
-    """공고마다 고른 묶음을 잰다. 공고 번호 순서로 놓는다."""
+    """공고마다 고른 묶음을 잰다. 공고 번호 순서로 놓는다.
+
+    Args:
+        pages_by_pbno: 공고 번호 -> 쪽별 텍스트.
+
+    Returns:
+        공고 번호 -> 잰 값.
+    """
     return {
         pbno: BlockSnapshot.from_block(ResidentBlockFinder(pages).find())
         for pbno, pages in sorted(pages_by_pbno.items())

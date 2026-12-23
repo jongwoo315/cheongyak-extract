@@ -64,7 +64,14 @@ def _strip_trailing_zeros(number: str) -> str:
 
 
 def is_percent_sum_off(value: str | None) -> bool:
-    """값에 적힌 %를 모두 더해 100이 아니면 True. %가 없으면 합을 말할 수 없으므로 False."""
+    """값에 적힌 %를 모두 더해 100이 아니면 True. %가 없으면 합을 말할 수 없으므로 False.
+
+    Args:
+        value: 정답이나 LLM이 준 값.
+
+    Returns:
+        합이 100이 아니면 True.
+    """
     percents = _PERCENT.findall(value or "")
     return bool(percents) and abs(sum(map(float, percents)) - 100) > 1e-9
 
@@ -74,6 +81,12 @@ def has_resident_form(value: str) -> bool:
 
     `해당지역 100%` 하나이거나, `이름 N% / 이름 N% ...`로 둘 이상이다. 0%인 지역은 쓰지 않는다.
     `해당지역 100%`를 다른 토막과 섞지 않는다. 한 지역 100%는 `해당지역 100%`로 쓴다.
+
+    Args:
+        value: 거주지 정답 값.
+
+    Returns:
+        꼴이 맞으면 True.
     """
     if remove_whitespace(value) == _LOCAL_ONLY:
         return True

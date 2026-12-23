@@ -41,6 +41,12 @@ class ExtractNewReport:
 def parse_extract_new_report(markdown: str) -> ExtractNewReport:
     """extract-new.md의 C안 합계 줄, 필드별 C안 맞음, 틀리게 채운 칸 표를 읽는다.
 
+    Args:
+        markdown: 리포트 파일의 글.
+
+    Returns:
+        합계와 필드별 칸 수, 틀리게 채운 칸.
+
     Raises:
         ReportFormatError: 표를 못 찾았거나, 칸 표의 행 수가 합계와 안 맞을 때.
     """
@@ -79,6 +85,9 @@ def parse_extract_new_report(markdown: str) -> ExtractNewReport:
 def parse_wrong_cell_values(markdown: str) -> dict[tuple[str, str], str | None]:
     """extract-new.md 「틀리게 채운 칸」 표의 추출값 열을 읽는다.
 
+    Args:
+        markdown: 리포트 파일의 글.
+
     Returns:
         (공고, 필드) -> LLM이 채운 값.
 
@@ -107,6 +116,12 @@ def parse_wrong_cell_values(markdown: str) -> dict[tuple[str, str], str | None]:
 def parse_extract_tune_report(markdown: str) -> StateCounts:
     """extract-tune.md `## 수정마다 한 줄` 표의 마지막 C안 줄을 읽는다.
 
+    Args:
+        markdown: 리포트 파일의 글.
+
+    Returns:
+        마지막 C안의 칸 수.
+
     Raises:
         ReportFormatError: 표나 C안 줄을 못 찾았을 때.
     """
@@ -119,6 +134,12 @@ def parse_extract_tune_report(markdown: str) -> StateCounts:
 def parse_regex_tune_report(markdown: str) -> StateCounts:
     """regex-tune.md 수정 표의 마지막 줄을 읽는다.
 
+    Args:
+        markdown: 리포트 파일의 글.
+
+    Returns:
+        마지막 수정의 칸 수.
+
     Raises:
         ReportFormatError: 수정 표를 못 찾았을 때.
     """
@@ -127,6 +148,12 @@ def parse_regex_tune_report(markdown: str) -> StateCounts:
 
 def parse_regex_summary(markdown: str) -> StateCounts:
     """eval 리포트의 `정답 있는 칸 N · 맞음 N · 비움 N · 틀리게 채움 N` 줄을 읽는다.
+
+    Args:
+        markdown: 리포트 파일의 글.
+
+    Returns:
+        그 줄에 적힌 칸 수.
 
     Raises:
         ReportFormatError: 그 줄이 없을 때.
@@ -140,6 +167,12 @@ def parse_regex_summary(markdown: str) -> StateCounts:
 
 def parse_pbnos(markdown: str) -> list[str]:
     """eval 리포트에서 처리한 공고와 건너뛴 공고의 번호를 모두 읽는다.
+
+    Args:
+        markdown: 리포트 파일의 글.
+
+    Returns:
+        공고 번호.
 
     Raises:
         ReportFormatError: 맨 위 공고 목록이 없을 때.

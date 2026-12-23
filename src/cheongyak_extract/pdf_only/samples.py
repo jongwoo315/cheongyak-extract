@@ -32,7 +32,14 @@ class NoticeSplit:
 
 
 def list_readable_pbnos(raw_dir: Path) -> list[str]:
-    """수집된 공고 중 PDF에 텍스트가 있는 것. 텍스트 없는 스캔 PDF(2026000235)는 뺀다."""
+    """수집된 공고 중 PDF에 텍스트가 있는 것. 텍스트 없는 스캔 PDF(2026000235)는 뺀다.
+
+    Args:
+        raw_dir: 공고 폴더들이 있는 폴더(data/raw).
+
+    Returns:
+        공고 번호.
+    """
     collected = summarize_raw_dir(raw_dir).collected
     return [pbno for pbno in collected if has_text(raw_dir / pbno / "notice.pdf")]
 

@@ -31,7 +31,14 @@ def _read_page(page: pymupdf.Page, sort: bool, tables: bool) -> str:
 
 
 def has_text(path: Path) -> bool:
-    """텍스트가 있는 쪽이 하나라도 있으면 True. 첫 쪽을 찾으면 멈춘다(스캔 PDF는 끝까지 읽는다)."""
+    """텍스트가 있는 쪽이 하나라도 있으면 True. 첫 쪽을 찾으면 멈춘다(스캔 PDF는 끝까지 읽는다).
+
+    Args:
+        path: PDF 경로.
+
+    Returns:
+        글자가 있는 쪽이 있으면 True.
+    """
     with pymupdf.open(path) as document:
         return any(page.get_text().strip() for page in document)
 

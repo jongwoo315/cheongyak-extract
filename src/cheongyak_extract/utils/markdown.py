@@ -19,7 +19,14 @@ def render_table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> st
 
 
 def format_cell(value: object) -> str:
-    """표가 깨지지 않게 줄바꿈과 `|`를 바꾼다. None은 `—`로 쓴다."""
+    """표가 깨지지 않게 줄바꿈과 `|`를 바꾼다. None은 `—`로 쓴다.
+
+    Args:
+        value: 칸에 쓸 값.
+
+    Returns:
+        표 칸에 넣을 글자.
+    """
     text = "—" if value is None else str(value)
     return text.replace("\n", " ⏎ ").replace("|", "\\|")
 
@@ -36,5 +43,13 @@ def format_count_share(count: int, total: int, decimals: int = 1) -> str:
 
 
 def format_ratio(count: int, total: int) -> str:
-    """`136/160 (85.0%)`처럼 분자/분모와 비율을 쓴다. total이 0이면 비율은 `—`다."""
+    """`136/160 (85.0%)`처럼 분자/분모와 비율을 쓴다. total이 0이면 비율은 `—`다.
+
+    Args:
+        count: 분자.
+        total: 분모.
+
+    Returns:
+        분자/분모와 비율.
+    """
     return f"{count}/{total} ({count / total:.1%})" if total else f"{count}/{total} (—)"

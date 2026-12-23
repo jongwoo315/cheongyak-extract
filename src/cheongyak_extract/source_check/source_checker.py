@@ -26,7 +26,7 @@ from cheongyak_extract.source_check.truth_cells import (
     CELL_COUNT,
     TruthCell,
     TruthCheckResult,
-    compare_with_pdf_labels,
+    match_pdf_labels,
     reread_with_pdf,
 )
 from cheongyak_extract.utils.files import write_text_file
@@ -139,7 +139,7 @@ class SourceChecker:
         pages_by_pbno = {
             pbno: read_pages(self.raw_dir / pbno / "notice.pdf") for pbno in self.pbnos
         }
-        cells = compare_with_pdf_labels(labels, truths, pages_by_pbno, cell_count=self.cell_count)
+        cells = match_pdf_labels(labels, truths, pages_by_pbno, cell_count=self.cell_count)
         extract_new_markdown = self.extract_new_path.read_text(encoding="utf-8")
         llm_values = parse_wrong_cell_values(extract_new_markdown)
         if set(llm_values) != parse_extract_new_report(extract_new_markdown).wrong_cells:

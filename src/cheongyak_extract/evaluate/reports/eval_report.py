@@ -162,12 +162,11 @@ class EvalReport:
 
     def render_shape_errors(self) -> str:
         """응답 모양이 깨져 비운 칸. LLM이 비운 칸과 섞여 보이지 않게 한다. 없으면 빈 문자열."""
-        rows = [
-            (doc.pbno, name, reason)
-            for doc in self._docs
-            for name, reason in doc.blank_reasons.items()
-            if reason in _SHAPE_ERRORS
-        ]
+        rows = []
+        for doc in self._docs:
+            for name, reason in doc.blank_reasons.items():
+                if reason in _SHAPE_ERRORS:
+                    rows.append((doc.pbno, name, reason))
         if not rows:
             return ""
         return f"\n응답 모양이 깨져 비운 칸:\n\n{render_table(('공고', '필드', '이유'), rows)}"

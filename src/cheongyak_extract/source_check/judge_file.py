@@ -69,49 +69,6 @@ class JudgeResult:
     dropped: list[JudgeRow]
 
 
-def pick_judge_rows(
-    cells: list[TruthCell], llm_values: dict[tuple[str, str], str | None]
-) -> list[JudgeRow]:
-    """HTML 값·PDF 값·LLM 값이 정규화 뒤 하나라도 다른 칸을 고른다.
-
-    Args:
-        cells: 대조한 칸.
-        llm_values: 틀리게 채운 칸 표의 추출값. 표에 없는 칸은 HTML 값과 같다고 본다.
-
-    Returns:
-        판정 전인 칸.
-
-    Raises:
-        ValueError: llm_values에 대조하지 않은 칸이 있을 때. 그 행이 말없이 빠지지 않게 한다.
-    """
-    if extra := sorted(set(llm_values) - {(cell.pbno, cell.field) for cell in cells}):
-        raise ValueError(f"틀리게 채운 칸 표에 대조한 {len(cells)}칸에 없는 칸이 있다: {extra}")
-    rows = [_build_row(cell, llm_values) for cell in cells]
-    return [
-        row
-        for row in rows
-        if len({normalize(row.field, value) for value in (row.html, row.pdf, row.llm)}) > 1
-    ]
-
-
-def _build_row(cell: TruthCell, llm_values: dict[tuple[str, str], str | None]) -> JudgeRow:
-    llm_value = llm_values.get((cell.pbno, cell.field), cell.html)
-    return JudgeRow(cell.pbno, cell.field, cell.html, cell.pdf, cell.quote, cell.page, llm_value)
-
-
-def find_ungrounded_rows(
-    rows: list[JudgeRow], pages_by_pbno: dict[str, list[str]]
-) -> list[JudgeRow]:
-    """근거 문장이 있는데 적힌 쪽에서 못 찾은 칸. 근거 문장이 없는 칸은 여기 안 센다."""
-    return [row for row in rows if not is_quote_found(row.quote, row.page, pages_by_pbno[row.pbno])]
-
-
-def write_judge_rows(path: Path, rows: list[JudgeRow]) -> None:
-    """판정 파일을 새로 만든다."""
-    data = [asdict(row) for row in rows]
-    write_text_file(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-
-
 class JudgeFile:
     """이미 만들어진 판정 파일. jw가 쓴 값은 읽기만 하고 고치지 않는다."""
 
@@ -125,7 +82,9 @@ class JudgeFile:
             JudgeFileError: 같은 칸이 두 번 있을 때.
         """
         key_counts = Counter(row.key for row in rows)
-        duplicated = sorted(f"{pbno} {name}" for (pbno, name), n in key_counts.items() if n > 1)
+        duplicated = sorted(
+            f"{pbno} {name}" for (pbno, name), count in key_counts.items() if count > 1
+        )
         if duplicated:
             raise JudgeFileError(f"판정 파일에 같은 칸이 두 번 있다: {duplicated}")
         self.rows = rows
@@ -134,6 +93,12 @@ class JudgeFile:
     @classmethod
     def read(cls, path: Path) -> "JudgeFile":
         """판정 파일을 읽고 칸마다 형식과 jw 값을 검사한다.
+
+        Args:
+            path: 판정 파일 경로.
+
+        Returns:
+            읽은 판정 파일.
 
         Raises:
             JudgeFileError: 형식이 틀렸거나 jw 값이 정해진 값이 아닐 때.
@@ -205,6 +170,62 @@ class JudgeFile:
                     "같은 칸으로 세면 합계가 틀리니 jw가 다시 본다"
                 )
         return dropped
+
+
+def pick_judge_rows(
+    cells: list[TruthCell], llm_values: dict[tuple[str, str], str | None]
+) -> list[JudgeRow]:
+    """HTML 값·PDF 값·LLM 값이 정규화 뒤 하나라도 다른 칸을 고른다.
+
+    Args:
+        cells: 대조한 칸.
+        llm_values: 틀리게 채운 칸 표의 추출값. 표에 없는 칸은 HTML 값과 같다고 본다.
+
+    Returns:
+        판정 전인 칸.
+
+    Raises:
+        ValueError: llm_values에 대조하지 않은 칸이 있을 때. 그 행이 말없이 빠지지 않게 한다.
+    """
+    if extra := sorted(set(llm_values) - {(cell.pbno, cell.field) for cell in cells}):
+        raise ValueError(f"틀리게 채운 칸 표에 대조한 {len(cells)}칸에 없는 칸이 있다: {extra}")
+    rows = [_build_row(cell, llm_values) for cell in cells]
+    return [
+        row
+        for row in rows
+        if len({normalize(row.field, value) for value in (row.html, row.pdf, row.llm)}) > 1
+    ]
+
+
+def _build_row(cell: TruthCell, llm_values: dict[tuple[str, str], str | None]) -> JudgeRow:
+    llm_value = llm_values.get((cell.pbno, cell.field), cell.html)
+    return JudgeRow(cell.pbno, cell.field, cell.html, cell.pdf, cell.quote, cell.page, llm_value)
+
+
+def find_ungrounded_rows(
+    rows: list[JudgeRow], pages_by_pbno: dict[str, list[str]]
+) -> list[JudgeRow]:
+    """근거 문장이 있는데 적힌 쪽에서 못 찾은 칸. 근거 문장이 없는 칸은 여기 안 센다.
+
+    Args:
+        rows: 판정할 칸.
+        pages_by_pbno: 공고 번호 -> 쪽별 텍스트.
+
+    Returns:
+        근거 문장을 못 찾은 칸.
+    """
+    return [row for row in rows if not is_quote_found(row.quote, row.page, pages_by_pbno[row.pbno])]
+
+
+def write_judge_rows(path: Path, rows: list[JudgeRow]) -> None:
+    """판정 파일을 새로 만든다.
+
+    Args:
+        path: 판정 파일 경로.
+        rows: 판정 전인 칸.
+    """
+    data = [asdict(row) for row in rows]
+    write_text_file(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def _parse_row(number: int, raw: object) -> JudgeRow:

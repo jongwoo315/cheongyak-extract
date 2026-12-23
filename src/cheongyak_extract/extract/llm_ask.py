@@ -21,11 +21,6 @@ MAX_CHARS_PER_TOKEN = 20
 MAX_ATTEMPTS = 3
 
 
-def read_model_name() -> str:
-    """환경변수 OPENAI_EXTRACT_MODEL에서 모델 이름을 읽는다. 없으면 DEFAULT_MODEL."""
-    return os.environ.get("OPENAI_EXTRACT_MODEL") or DEFAULT_MODEL
-
-
 class LlmAsk:
     """프롬프트를 주면 응답 JSON 문자열을 돌려주는 객체(models.Ask).
 
@@ -142,6 +137,11 @@ class LlmAsk:
             if error.code == "context_length_exceeded":
                 raise ContextExceeded(str(error)) from error
             raise
+
+
+def read_model_name() -> str:
+    """환경변수 OPENAI_EXTRACT_MODEL에서 모델 이름을 읽는다. 없으면 DEFAULT_MODEL."""
+    return os.environ.get("OPENAI_EXTRACT_MODEL") or DEFAULT_MODEL
 
 
 def _has_read_input(input_tokens: int, prompt: str) -> bool:

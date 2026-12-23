@@ -74,14 +74,14 @@ class TruthCheckResult:
     regex: list[RereadCell]
 
 
-def compare_with_pdf_labels(
+def match_pdf_labels(
     labels: object,
     truths: dict[str, dict[str, str | None]],
     pages_by_pbno: dict[str, list[str]],
     fields: tuple[str, ...] = FIELDS,
     cell_count: int = CELL_COUNT,
 ) -> list[TruthCell]:
-    """공고마다 HTML 정답과 라벨의 PDF 값을 맞춘다.
+    """공고마다 HTML 정답과 라벨의 PDF 값을 맞춰 본다.
 
     Args:
         labels: JSON에서 읽은 라벨 파일. 공고 번호 -> 필드 -> 칸.
@@ -98,11 +98,10 @@ def compare_with_pdf_labels(
     """
     if not isinstance(labels, dict):
         raise LabelFileError("라벨 파일의 맨 위는 공고번호를 키로 하는 객체여야 한다")
-    cells = [
-        _compare_cell(pbno, name, truth[name], label, pages_by_pbno[pbno])
-        for pbno, truth in truths.items()
-        for name, label in _read_notice_labels(pbno, labels.get(pbno), fields).items()
-    ]
+    cells = []
+    for pbno, truth in truths.items():
+        for name, label in _read_notice_labels(pbno, labels.get(pbno), fields).items():
+            cells.append(_match_cell(pbno, name, truth[name], label, pages_by_pbno[pbno]))
     if extra := set(labels) - set(truths):
         raise LabelFileError(f"라벨에 대조 대상이 아닌 공고가 있다: {sorted(extra)}")
     if len(cells) != cell_count:
@@ -126,7 +125,7 @@ def _read_notice_labels(
     return {name: parse_quoted_value(f"{pbno} {name}", notice[name]) for name in fields}
 
 
-def _compare_cell(
+def _match_cell(
     pbno: str, name: str, html: str | None, label: QuotedValue, pages: list[str]
 ) -> TruthCell:
     return TruthCell(
@@ -143,7 +142,16 @@ def _compare_cell(
 
 
 def is_quote_found(quote: str | None, page: int | None, pages: list[str]) -> bool:
-    """근거 문장이 적힌 쪽에 있으면 True. 근거를 안 적은 칸은 찾을 것이 없으므로 True."""
+    """근거 문장이 적힌 쪽에 있으면 True. 근거를 안 적은 칸은 찾을 것이 없으므로 True.
+
+    Args:
+        quote: 근거 문장. 안 적었으면 None.
+        page: 근거가 있다고 적힌 쪽 번호.
+        pages: 쪽별 텍스트.
+
+    Returns:
+        찾았거나 찾을 근거가 없으면 True.
+    """
     if quote is None:
         return True
     return page is not None and 1 <= page <= len(pages) and is_grounded(quote, pages[page - 1])
@@ -175,6 +183,13 @@ def reread_with_pdf(
 
 
 def find_cause(note: str | None) -> str:
-    """note 첫머리(`:` 앞)에 적힌 원인. CAUSES에 없으면 NO_CAUSE."""
+    """note 첫머리(`:` 앞)에 적힌 원인. CAUSES에 없으면 NO_CAUSE.
+
+    Args:
+        note: 라벨에 적힌 메모.
+
+    Returns:
+        원인 이름.
+    """
     head = (note or "").split(":", 1)[0].strip()
     return head if head in CAUSES else NO_CAUSE

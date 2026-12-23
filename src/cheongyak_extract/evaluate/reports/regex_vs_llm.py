@@ -151,7 +151,14 @@ class RegexVsLlmReport:
 
 
 def count_states(cells: list[RegexCell]) -> StateCounts:
-    """칸 상태별 수."""
+    """칸 상태별 수.
+
+    Args:
+        cells: 셀 칸.
+
+    Returns:
+        맞음·비움·다른 값 칸 수.
+    """
     states = [cell.state for cell in cells]
     return StateCounts(len(cells), states.count(RIGHT), states.count(BLANK), states.count(WRONG))
 

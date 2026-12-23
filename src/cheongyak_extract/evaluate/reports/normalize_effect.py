@@ -34,7 +34,14 @@ class MockPair:
     note: str | None = None
 
     def is_same(self, normalizer: Normalizer) -> bool:
-        """정규화 뒤 두 값이 같으면 True. 한쪽이라도 비어 있으면 False."""
+        """정규화 뒤 두 값이 같으면 True. 한쪽이라도 비어 있으면 False.
+
+        Args:
+            normalizer: 두 값에 적용할 함수.
+
+        Returns:
+            같으면 True.
+        """
         if is_blank(self.truth) or is_blank(self.mock):
             return False
         return normalizer(self.field, self.truth) == normalizer(self.field, self.mock)
@@ -86,7 +93,15 @@ def load_pairs(
 
 
 def render_effect_report(pairs: list[MockPair], normalizer: Normalizer) -> str:
-    """정규화 전·후 일치 수와, 정규화 뒤에도 안 맞는 쌍을 쓴다."""
+    """정규화 전·후 일치 수와, 정규화 뒤에도 안 맞는 쌍을 쓴다.
+
+    Args:
+        pairs: 모의 추출값과 정답 쌍.
+        normalizer: 잴 정규화 함수.
+
+    Returns:
+        리포트 글.
+    """
     summary = (
         "# 정규화 효과 측정\n\n"
         f"- 정규화 전 {count_same_pairs(pairs, _strip_value)}/{len(pairs)} (`strip()` 비교)\n"
@@ -107,7 +122,15 @@ def render_effect_report(pairs: list[MockPair], normalizer: Normalizer) -> str:
 
 
 def count_same_pairs(pairs: list[MockPair], normalizer: Normalizer) -> int:
-    """정규화 뒤 같은 쌍의 수."""
+    """정규화 뒤 같은 쌍의 수.
+
+    Args:
+        pairs: 모의 추출값과 정답 쌍.
+        normalizer: 두 값에 적용할 함수.
+
+    Returns:
+        같은 쌍의 수.
+    """
     return sum(pair.is_same(normalizer) for pair in pairs)
 
 

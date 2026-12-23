@@ -1,6 +1,7 @@
 """공고별 추출 결과를 정답과 맞춰 센다. 지표 정의는 146-1025-design-skeleton.md §리포트 지표."""
 
 from dataclasses import dataclass, field, replace
+from itertools import product
 
 from cheongyak_extract.evaluate.normalize import is_same_value
 from cheongyak_extract.extract.field_extractor import BAD_PAGE, NO_EVIDENCE, RULE_BLANKS
@@ -39,6 +40,12 @@ class Doc:
     def with_rule(self, rule: str) -> "Doc":
         """뽑은 값과 비운 이유를 rule안 결과로 바꾼 Doc을 만든다.
 
+        Args:
+            rule: 값을 남기는 조건(A·B·C).
+
+        Returns:
+            값과 비운 이유만 바뀐 새 Doc.
+
         Raises:
             KeyError: 이 공고에 그 안의 결과가 없을 때.
         """
@@ -46,11 +53,25 @@ class Doc:
         return replace(self, extracted=result.fields, blank_reasons=result.blank_reasons)
 
     def find_extraction(self, name: str) -> Extraction:
-        """그 필드에서 뽑은 값. 없으면 EMPTY_EXTRACTION."""
+        """그 필드에서 뽑은 값. 없으면 EMPTY_EXTRACTION.
+
+        Args:
+            name: 필드 이름.
+
+        Returns:
+            뽑은 값.
+        """
         return self.extracted.get(name, EMPTY_EXTRACTION)
 
     def judge_cell(self, name: str) -> str | None:
-        """정답과 맞춰 본 칸의 상태(RIGHT·BLANK·WRONG). 정답이 없으면 None."""
+        """정답과 맞춰 본 칸의 상태(RIGHT·BLANK·WRONG). 정답이 없으면 None.
+
+        Args:
+            name: 필드 이름.
+
+        Returns:
+            칸 상태.
+        """
         truth, value = self.truth.get(name), self.find_extraction(name).value
         if is_blank(truth):
             return None
@@ -59,7 +80,14 @@ class Doc:
         return RIGHT if is_same_value(name, value, truth) else WRONG
 
     def is_evidence_on_its_page(self, name: str) -> bool:
-        """근거 문장이 적힌 쪽에 실제로 있으면 True. 쪽을 안 적었으면 False."""
+        """근거 문장이 적힌 쪽에 실제로 있으면 True. 쪽을 안 적었으면 False.
+
+        Args:
+            name: 필드 이름.
+
+        Returns:
+            근거가 그 쪽에 있으면 True.
+        """
         extraction = self.find_extraction(name)
         if extraction.page is None or not 1 <= extraction.page <= len(self.pages):
             return False
@@ -115,7 +143,15 @@ class CellCounts:
 
 
 def measure_field(docs: list[Doc], name: str) -> FieldMetrics:
-    """필드 하나의 지표를 센다."""
+    """필드 하나의 지표를 센다.
+
+    Args:
+        docs: 채점할 공고.
+        name: 필드 이름.
+
+    Returns:
+        필드 하나의 지표.
+    """
     states = [doc.judge_cell(name) for doc in docs]
     with_truth = len(states) - states.count(None)
     filled_docs = [doc for doc in docs if not is_blank(doc.find_extraction(name).value)]
@@ -142,17 +178,24 @@ def measure_field(docs: list[Doc], name: str) -> FieldMetrics:
 
 
 def count_cells(docs: list[Doc], fields: tuple[str, ...]) -> CellCounts:
-    """정답이 있는 칸을 상태별로 센다."""
-    judged = [
-        (doc, name, state)
-        for doc in docs
-        for name in fields
-        if (state := doc.judge_cell(name)) is not None
-    ]
-    states = [state for _, _, state in judged]
-    reasons = [doc.blank_reasons.get(name) for doc, name, _ in judged]
+    """정답이 있는 칸을 상태별로 센다.
+
+    Args:
+        docs: 채점할 공고.
+        fields: 셀 필드.
+
+    Returns:
+        상태별 칸 수.
+    """
+    states: list[str] = []
+    reasons: list[str | None] = []
+    for doc, name in product(docs, fields):
+        state = doc.judge_cell(name)
+        if state is not None:
+            states.append(state)
+            reasons.append(doc.blank_reasons.get(name))
     return CellCounts(
-        total=len(judged),
+        total=len(states),
         right=states.count(RIGHT),
         blank=states.count(BLANK),
         wrong=states.count(WRONG),

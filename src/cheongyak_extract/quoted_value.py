@@ -51,5 +51,12 @@ def parse_quoted_value(where: str, raw: object) -> QuotedValue:
 
 
 def is_page_number_or_none(page: object) -> bool:
-    """1 이상의 정수이거나 None이면 True. JSON의 true·false는 정수로 보지 않는다."""
+    """1 이상의 정수이거나 None이면 True. JSON의 true·false는 정수로 보지 않는다.
+
+    Args:
+        page: JSON에서 읽은 쪽 번호.
+
+    Returns:
+        쓸 수 있는 쪽 번호이거나 비어 있으면 True.
+    """
     return page is None or (isinstance(page, int) and not isinstance(page, bool) and page >= 1)

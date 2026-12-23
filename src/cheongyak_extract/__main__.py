@@ -57,7 +57,7 @@ def _add_extract_commands(commands: argparse._SubParsersAction) -> None:
     )
     run_parser.add_argument("--n", type=int, default=3, help="처리할 공고 수")
     run_parser.add_argument("--out", type=Path, default=REPORT_DIR / "run.md", help="리포트 경로")
-    run_parser.set_defaults(command=run_latest)
+    run_parser.set_defaults(command=evaluate_latest)
     evaluate_parser = commands.add_parser(
         "eval", help="받아 둔 data/raw/<pbno>/만 읽어 리포트를 쓴다(청약홈 요청 없음)"
     )
@@ -156,8 +156,15 @@ def _add_measure_commands(commands: argparse._SubParsersAction) -> None:
     normalize_parser.set_defaults(command=measure_normalize)
 
 
-def run_latest(args: argparse.Namespace) -> int:
-    """`run`: 새 공고를 받아 LLM으로 뽑고 리포트를 쓴다."""
+def evaluate_latest(args: argparse.Namespace) -> int:
+    """`run`: 새 공고를 받아 LLM으로 뽑고 리포트를 쓴다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     ask = LlmAsk(read_model_name(), LLM_CACHE_DIR)
     with open_client() as client:
         result = EvalPipeline(RAW_DIR, args.out, ask).evaluate_latest_notices(args.n, client)
@@ -169,7 +176,14 @@ def run_latest(args: argparse.Namespace) -> int:
 
 
 def evaluate_saved(args: argparse.Namespace) -> int:
-    """`eval`: 받아 둔 공고를 다시 뽑아 리포트를 쓴다."""
+    """`eval`: 받아 둔 공고를 다시 뽑아 리포트를 쓴다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     # regex면 OpenAI 클라이언트를 만들지 않는다. 키가 없어도 돈다
     ask = LlmAsk(read_model_name(), LLM_CACHE_DIR) if args.extractor == "llm" else None
     modes = tuple(dict.fromkeys(args.text))
@@ -180,7 +194,14 @@ def evaluate_saved(args: argparse.Namespace) -> int:
 
 
 def fetch_notices(args: argparse.Namespace) -> int:
-    """`fetch`: 공고를 받아 저장만 한다."""
+    """`fetch`: 공고를 받아 저장만 한다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     with open_client() as client:
         result = NoticeFetcher(client, RAW_DIR).fetch_notices(args.start_page, args.n)
     print(f"받은 공고 {len(result.fetched)}건: {' '.join(result.fetched)}")
@@ -197,7 +218,14 @@ def fetch_notices(args: argparse.Namespace) -> int:
 
 
 def check_raw(args: argparse.Namespace) -> int:
-    """`check-raw`: 받아 둔 공고를 세고 열리지 않는 PDF를 찾는다."""
+    """`check-raw`: 받아 둔 공고를 세고 열리지 않는 PDF를 찾는다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     summary = check_raw_dir(RAW_DIR, args.out)
     print(
         f"공고 디렉터리 {summary.dir_count}개, 수집된 공고 {len(summary.collected)}건, "
@@ -207,7 +235,14 @@ def check_raw(args: argparse.Namespace) -> int:
 
 
 def check_truth(args: argparse.Namespace) -> int:
-    """`check-truth`: 청약홈 정답과 공고문 PDF 값을 대조한다."""
+    """`check-truth`: 청약홈 정답과 공고문 PDF 값을 대조한다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     try:
         result = _open_source_checker(args).check_truth(args.out)
     except _INPUT_ERRORS as error:
@@ -222,7 +257,14 @@ def check_truth(args: argparse.Namespace) -> int:
 
 
 def judge_source(args: argparse.Namespace) -> int:
-    """`judge-source`: jw가 판정할 칸을 고르고 판정을 집계한다."""
+    """`judge-source`: jw가 판정할 칸을 고르고 판정을 집계한다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     try:
         result = _open_source_checker(args).judge_sources(args.judge, args.out)
     except _INPUT_ERRORS as error:
@@ -248,7 +290,14 @@ def _read_test_pbnos() -> list[str]:
 
 
 def evaluate_pdf_fields(args: argparse.Namespace) -> int:
-    """`eval-pdf`: PDF에만 적힌 필드를 LLM으로 뽑아 수동 정답으로 잰다."""
+    """`eval-pdf`: PDF에만 적힌 필드를 LLM으로 뽑아 수동 정답으로 잰다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     model = read_model_name()
     ask = LlmAsk(model, LLM_CACHE_DIR, schema=TWO_FIELD_SET.schema)  # 전매제한·신혼부부
     resident_ask = LlmAsk(model, LLM_CACHE_DIR, schema=RESIDENT_BLOCK_SET.schema)  # 거주지
@@ -267,7 +316,14 @@ def evaluate_pdf_fields(args: argparse.Namespace) -> int:
 
 
 def check_labels(args: argparse.Namespace) -> int:
-    """`check-pdf-labels`: 수동 정답 파일 둘을 검사한다."""
+    """`check-pdf-labels`: 수동 정답 파일 둘을 검사한다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     try:
         cells = check_pdf_labels(RAW_DIR, PDF_LABELS, RESIDENT_LABELS, args.out)
     except _INPUT_ERRORS as error:
@@ -279,7 +335,14 @@ def check_labels(args: argparse.Namespace) -> int:
 
 
 def measure_resident_bound(args: argparse.Namespace) -> int:
-    """`snapshot-resident-bound`: 거주지 묶음을 재거나 main에서 잰 값과 비교한다."""
+    """`snapshot-resident-bound`: 거주지 묶음을 재거나 main에서 잰 값과 비교한다.
+
+    Args:
+        args: 읽은 명령줄 옵션.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     if args.compare_to:
         command = (
             "uv run python -m cheongyak_extract snapshot-resident-bound "
@@ -295,7 +358,14 @@ def measure_resident_bound(args: argparse.Namespace) -> int:
 
 
 def measure_normalize(_args: argparse.Namespace) -> int:
-    """`measure-normalize`: 옵션이 없지만 다른 명령과 같은 방식으로 불려서 인자를 받는다."""
+    """`measure-normalize`: 옵션이 없지만 다른 명령과 같은 방식으로 불려서 인자를 받는다.
+
+    Args:
+        _args: 쓰지 않는다.
+
+    Returns:
+        종료 코드. 0이면 통과다.
+    """
     pairs_path = Path("tests/fixtures/pdf_forms.json")
     measure_normalize_effect(RAW_DIR, pairs_path, REPORT_DIR / "normalize.md")
     return 0

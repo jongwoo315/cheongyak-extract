@@ -22,7 +22,16 @@ _COUNT = re.compile(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d+)\s*세대")
 
 
 def is_same_value(field: str, left: str | None, right: str | None) -> bool:
-    """두 값이 정규화 뒤 같으면 True. 둘 다 비어 있어도 같다고 본다."""
+    """두 값이 정규화 뒤 같으면 True. 둘 다 비어 있어도 같다고 본다.
+
+    Args:
+        field: 필드 이름. 정규화 방법을 고른다.
+        left: 맞춰 볼 값.
+        right: 맞춰 볼 다른 값.
+
+    Returns:
+        정규화 뒤 같으면 True.
+    """
     return normalize(field, left) == normalize(field, right)
 
 
