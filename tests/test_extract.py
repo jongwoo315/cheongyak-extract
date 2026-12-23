@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from cheongyak_extract import extract as ex
 from cheongyak_extract.constants import FIELDS
-from cheongyak_extract.extract import build_prompt, extract, grounded
+from cheongyak_extract.extract import field_extractor as ex
+from cheongyak_extract.extract.field_extractor import FieldExtractor
+from cheongyak_extract.extract.field_set import EIGHT_FIELDS, FieldSet
+from cheongyak_extract.extract.grounding import is_grounded
 from cheongyak_extract.models import Extraction
 
 
@@ -49,15 +51,15 @@ def test_extraction_rejects_contradictions(args):
 
 def test_grounded_ignores_all_whitespace_on_both_sides():
     page = "계약일 2026.11.23 ~ 2026.11.29\n입주"
-    assert grounded("2026.11.23~\n2026.11.29", page)  # 줄이 끊긴 근거, 공백이 있는 쪽
-    assert grounded("계약일\u00a02026.11.23 ~ 2026.11.29", page)
+    assert is_grounded("2026.11.23~\n2026.11.29", page)  # 줄이 끊긴 근거, 공백이 있는 쪽
+    assert is_grounded("계약일\u00a02026.11.23 ~ 2026.11.29", page)
 
 
 def test_grounded_is_false_when_text_differs_or_evidence_is_empty():
-    assert not grounded("2026.11.30", "2026.11.29")
-    assert not grounded("", "아무 텍스트")
-    assert not grounded(None, "아무 텍스트")
-    assert not grounded("   ", "아무 텍스트")
+    assert not is_grounded("2026.11.30", "2026.11.29")
+    assert not is_grounded("", "아무 텍스트")
+    assert not is_grounded(None, "아무 텍스트")
+    assert not is_grounded("   ", "아무 텍스트")
 
 
 PAGES = ["입주자모집공고 모집공고일 2026.10.23", "계약일 2026.11.23 ~\n2026.11.25 일반분양 358세대"]
@@ -75,18 +77,19 @@ def respond(**cells):
 
 
 def run(response: str, pages=PAGES):
-    return extract(pages, lambda prompt: response, rule="A")  # 규칙 1~5의 기본 동작은 A안 기준
+    # 규칙 1~5의 기본 동작은 A안 기준
+    return FieldExtractor(lambda prompt: response).extract(pages, rule="A")
 
 
 def test_prompt_marks_every_page_and_names_every_field():
-    prompt = build_prompt(PAGES)
+    prompt = EIGHT_FIELDS.build_prompt(PAGES)
     assert "<page 1>" in prompt and "<page 2>" in prompt
     assert PAGES[1] in prompt
     assert all(f in prompt for f in FIELDS)
 
 
 def test_output_schema_requires_all_eight_keys_strictly():
-    schema = ex.OUTPUT_SCHEMA
+    schema = EIGHT_FIELDS.schema
     assert tuple(schema["properties"]) == FIELDS
     assert schema["required"] == list(FIELDS)
     assert schema["additionalProperties"] is False
@@ -102,8 +105,8 @@ def test_extract_asks_once_and_returns_every_field():
         calls.append(prompt)
         return respond(계약일=cell("2026.11.23 ~ 2026.11.25", "2026.11.23 ~ 2026.11.25", 2))
 
-    out = extract(PAGES, ask)
-    assert len(calls) == 1 and calls[0] == build_prompt(PAGES)
+    out = FieldExtractor(ask).extract(PAGES)
+    assert len(calls) == 1 and calls[0] == EIGHT_FIELDS.build_prompt(PAGES)
     assert tuple(out.fields) == FIELDS
     assert out.fields["계약일"] == Extraction(
         "2026.11.23 ~ 2026.11.25", "2026.11.23 ~ 2026.11.25", 2
@@ -186,7 +189,7 @@ def test_error_raised_by_ask_is_not_swallowed_as_bad_json():
         raise json.JSONDecodeError("캐시가 깨짐", "{", 1)
 
     with pytest.raises(json.JSONDecodeError):
-        ex.extract(["p"], ask)
+        FieldExtractor(ask).extract(["p"])
 
 
 # --- 값을 남기는 조건 A·B·C안 (설계 §값을 남기는 조건) ---
@@ -195,7 +198,7 @@ RULE_PAGES = ["구분\n사업주체 (주)가나건설\n시공사 (주)다라건�
 
 
 def run_rule(rule, **cells):
-    return extract(RULE_PAGES, lambda prompt: respond(**cells), rule=rule)
+    return FieldExtractor(lambda prompt: respond(**cells)).extract(RULE_PAGES, rule=rule)
 
 
 def test_rules_are_a_b_c_and_the_default_is_one_of_them():
@@ -203,14 +206,15 @@ def test_rules_are_a_b_c_and_the_default_is_one_of_them():
     assert ex.DEFAULT_RULE in ex.RULES
     # 근거는 쪽에 없고 값만 있는 응답: 기본 안이 어느 쪽 동작인지 고정한다(C안이면 남긴다)
     only_value = respond(공급규모=cell("358세대", "엉뚱한 근거", 2))
-    default = extract(RULE_PAGES, lambda p: only_value)
-    assert default == extract(RULE_PAGES, lambda p: only_value, ex.DEFAULT_RULE)
+    extractor = FieldExtractor(lambda p: only_value)
+    default = extractor.extract(RULE_PAGES)
+    assert default == extractor.extract(RULE_PAGES, ex.DEFAULT_RULE)
     assert default.fields["공급규모"].value == "358세대"
 
 
 def test_unknown_rule_is_a_value_error():
     with pytest.raises(ValueError):
-        extract(RULE_PAGES, lambda p: respond(), rule="D")
+        FieldExtractor(lambda p: respond()).extract(RULE_PAGES, rule="D")
 
 
 @pytest.mark.parametrize("rule", ex.RULES)
@@ -276,7 +280,7 @@ def test_extract_rules_asks_once_and_returns_one_result_per_rule():
         calls.append(prompt)
         return body
 
-    out = ex.extract_rules(RULE_PAGES, ask)
+    out = FieldExtractor(ask).extract_by_rule(RULE_PAGES)
     assert len(calls) == 1
     assert tuple(out) == ex.RULES
     assert out["A"].fields["시행사"].value == "(주)가나건설"
@@ -288,7 +292,7 @@ def test_extract_rules_asks_once_and_returns_one_result_per_rule():
 
 def test_prompt_adds_a_missing_year_but_otherwise_keeps_dates_as_written():
     # 날짜를 ISO로 바꿔 쓰게 하면 값이 쪽에 없어 C안이 근거 어긋난 칸을 못 살린다(수정 1 실측)
-    prompt = build_prompt(PAGES)
+    prompt = EIGHT_FIELDS.build_prompt(PAGES)
     assert "끝 날짜에 연도가 없으면" in prompt and "시작 날짜의 연도를 붙여" in prompt
     assert "두 자리" in prompt and "네 자리" in prompt
     assert "YYYY-MM-DD" not in prompt
@@ -296,7 +300,7 @@ def test_prompt_adds_a_missing_year_but_otherwise_keeps_dates_as_written():
 
 
 def test_prompt_defines_the_developer_by_the_notice_table_header_not_by_trust_company():
-    prompt = build_prompt(PAGES)
+    prompt = EIGHT_FIELDS.build_prompt(PAGES)
     developer = prompt.split("- 시행사:")[1].split("\n- ")[0]
     assert "시행수탁자" in developer and "사업주체1" in developer
     assert "몇 번째" in developer  # 머리글 칸 순서와 상호 순서는 같다
@@ -307,18 +311,18 @@ def test_prompt_defines_the_developer_by_the_notice_table_header_not_by_trust_co
 def test_prompt_does_not_name_a_notice_or_a_company():
     import re
 
-    prompt = build_prompt(PAGES)
+    prompt = EIGHT_FIELDS.build_prompt(PAGES)
     assert not re.search(r"2026\d{6}", prompt)
     for name in ("하나자산신탁", "케이비부동산신탁", "옥포드림", "서광건영", "에이치엠서빈"):
         assert name not in prompt
 
 
 def test_value_copy_rule_names_the_only_changes_it_allows():
-    assert "연도를 보충하고 회사를 쉼표로 잇는 것" in build_prompt(PAGES)
+    assert "연도를 보충하고 회사를 쉼표로 잇는 것" in EIGHT_FIELDS.build_prompt(PAGES)
 
 
 def test_prompt_keeps_the_developer_to_one_company_and_the_builder_to_the_columns_after_it():
-    prompt = build_prompt(PAGES)
+    prompt = EIGHT_FIELDS.build_prompt(PAGES)
     developer = prompt.split("- 시행사:")[1].split("\n- ")[0]
     builder = prompt.split("- 시공사:")[1].split("\n- ")[0]
     assert "여러 상호를 잇지 않는다" in developer and "시행위탁자의 상호는 쓰지 않는다" in developer
@@ -327,7 +331,7 @@ def test_prompt_keeps_the_developer_to_one_company_and_the_builder_to_the_column
     assert "월.일만 있으면" in prompt
 
 
-TWO = ex.FieldSet(
+TWO = FieldSet(
     ("가필드", "나필드"),
     {"가필드": "가 설명", "나필드": "나 설명"},
     "다음 2개 필드를 찾는다.\n필드:\n",
@@ -335,17 +339,16 @@ TWO = ex.FieldSet(
 
 
 def test_default_field_set_is_the_eight_fields_and_changes_neither_prompt_nor_schema():
-    assert ex.EIGHT_FIELDS.names == FIELDS
-    assert ex.EIGHT_FIELDS.schema == ex.OUTPUT_SCHEMA
-    assert build_prompt(PAGES, ex.EIGHT_FIELDS) == build_prompt(PAGES)
+    assert EIGHT_FIELDS.names == FIELDS
+    assert FieldExtractor(lambda prompt: "").field_set is EIGHT_FIELDS
     recorded = (Path(__file__).parent / "fixtures/llm/prompt.sha256").read_text().strip()
-    assert hashlib.sha256(build_prompt([], ex.EIGHT_FIELDS).encode()).hexdigest() == recorded
-    assert build_prompt(PAGES).startswith(ex.PROMPT_HEAD)
+    assert hashlib.sha256(EIGHT_FIELDS.build_prompt([]).encode()).hexdigest() == recorded
+    assert EIGHT_FIELDS.build_prompt(PAGES).startswith(EIGHT_FIELDS.prompt_head)
 
 
 def test_another_field_set_puts_only_its_fields_in_prompt_and_schema():
-    prompt = build_prompt(PAGES, TWO)
-    assert prompt.startswith(TWO.head)
+    prompt = TWO.build_prompt(PAGES)
+    assert prompt.startswith(TWO.prompt_head)
     assert "- 가필드: 가 설명\n- 나필드: 나 설명\n" in prompt
     assert "공급위치" not in prompt
     assert tuple(TWO.schema["properties"]) == TWO.names
@@ -355,24 +358,26 @@ def test_another_field_set_puts_only_its_fields_in_prompt_and_schema():
 
 def test_extract_reads_only_the_keys_of_the_given_field_set():
     body = {"가필드": cell("358세대", "일반분양 358세대", 2), "나필드": cell(None, None, None)}
-    out = extract(PAGES, lambda p: json.dumps(body, ensure_ascii=False), fields=TWO)
+    out = FieldExtractor(lambda p: json.dumps(body, ensure_ascii=False), TWO).extract(PAGES)
     assert tuple(out.fields) == TWO.names
     assert out.fields["가필드"].value == "358세대"
     assert out.blank_reasons == {"나필드": ex.NO_VALUE}
 
 
 def test_extract_with_another_field_set_reports_a_missing_key_and_bad_json():
-    out = extract(PAGES, lambda p: json.dumps({"가필드": cell(None, None, None)}), fields=TWO)
+    out = FieldExtractor(lambda p: json.dumps({"가필드": cell(None, None, None)}), TWO).extract(
+        PAGES
+    )
     assert out.blank_reasons["나필드"] == ex.NO_KEY
-    bad = ex.extract_rules(PAGES, lambda p: "[]", TWO)["C"]
+    bad = FieldExtractor(lambda p: "[]", TWO).extract_by_rule(PAGES)["C"]
     assert tuple(bad.fields) == TWO.names and set(bad.blank_reasons.values()) == {ex.BAD_JSON}
 
 
 def test_only_puts_just_that_page_in_the_prompt_with_its_real_page_number():
-    prompt = build_prompt(PAGES, TWO, only=2)
+    prompt = TWO.build_prompt(PAGES, only_page=2)
     assert f"<page 2>\n{PAGES[1]}\n</page>\n" in prompt
     assert "<page 1>" not in prompt and prompt.count("<page ") == 1
-    assert build_prompt(PAGES, TWO, only=None) == build_prompt(PAGES, TWO)
+    assert TWO.build_prompt(PAGES, only_page=None) == TWO.build_prompt(PAGES)
 
 
 def test_extract_with_only_asks_one_page_and_still_checks_the_evidence_on_that_page():
@@ -383,6 +388,6 @@ def test_extract_with_only_asks_one_page_and_still_checks_the_evidence_on_that_p
         asked.append(prompt)
         return json.dumps(body, ensure_ascii=False)
 
-    out = extract(PAGES, ask, fields=TWO, only=2)
-    assert asked == [build_prompt(PAGES, TWO, only=2)]
+    out = FieldExtractor(ask, TWO).extract(PAGES, only_page=2)
+    assert asked == [TWO.build_prompt(PAGES, only_page=2)]
     assert out.fields["가필드"].page == 2

@@ -4,7 +4,6 @@ import pymupdf
 import pytest
 
 from cheongyak_extract import pdf_fields as pf
-from cheongyak_extract.extract import build_prompt
 from pdfs import make_pdf
 
 RESALE, RESIDENT, INCOME = pf.PDF_FIELDS
@@ -226,8 +225,8 @@ def test_two_field_set_has_no_resident_field_and_a_head_that_says_two():
     fs = pf.TWO_FIELD_SET
     assert fs.names == (RESALE, INCOME)
     assert tuple(fs.schema["properties"]) == (RESALE, INCOME)
-    assert "2개 필드" in fs.head and "8개" not in fs.head
-    prompt = build_prompt(["쪽"], fs)
+    assert "2개 필드" in fs.prompt_head and "8개" not in fs.prompt_head
+    prompt = fs.build_prompt(["쪽"])
     assert RESIDENT not in prompt and "①지역" not in prompt and "해당지역" not in prompt
 
 
@@ -244,30 +243,35 @@ def test_resident_sets_ask_only_the_resident_field_with_the_value_form_rules(fs)
     assert fs.names == (RESIDENT,)
     assert fs.schema == pf.RESIDENT_BLOCK_SET.schema
     assert tuple(fs.schema["properties"]) == (RESIDENT,)
-    assert "1개 필드" in fs.head
-    help_ = fs.help[RESIDENT]
+    assert "1개 필드" in fs.prompt_head
+    help_ = fs.descriptions[RESIDENT]
     assert "해당지역 100%" in help_ and "0%인 지역은 쓰지 않는다" in help_ and "더하면 100" in help_
 
 
 def test_each_block_rule_has_its_own_head_and_help():
     block, table, sentence = pf.RESIDENT_BLOCK_SET, pf.RESIDENT_TABLE_SET, pf.RESIDENT_SENTENCE_SET
-    assert "지역우선 공급기준 표가 있는 부분" in table.head
-    assert "해당지역 거주자 우선 문장이 있는 부분" in sentence.head
-    assert "일반공급 ①지역 묶음" not in table.head + sentence.head
-    assert "일반공급 '① 지역' 줄" in block.help[RESIDENT]
-    assert "우선공급 비율" in table.help[RESIDENT] and "읽지 않는다" in table.help[RESIDENT]
-    assert "'해당지역 100%'다" in sentence.help[RESIDENT]
-    assert len({fs.help[RESIDENT] for fs in ALL_RESIDENT_SETS}) == 4
+    assert "지역우선 공급기준 표가 있는 부분" in table.prompt_head
+    assert "해당지역 거주자 우선 문장이 있는 부분" in sentence.prompt_head
+    assert "일반공급 ①지역 묶음" not in table.prompt_head + sentence.prompt_head
+    assert "일반공급 '① 지역' 줄" in block.descriptions[RESIDENT]
+    assert (
+        "우선공급 비율" in table.descriptions[RESIDENT]
+        and "읽지 않는다" in table.descriptions[RESIDENT]
+    )
+    assert "'해당지역 100%'다" in sentence.descriptions[RESIDENT]
+    assert len({fs.descriptions[RESIDENT] for fs in ALL_RESIDENT_SETS}) == 4
 
 
 def test_the_block_set_says_the_text_is_the_block_and_the_full_set_gives_rules_2_and_3():
-    assert "일반공급 ①지역 묶음" in pf.RESIDENT_BLOCK_SET.head
-    assert "전체 텍스트" in pf.RESIDENT_FULL_SET.head
-    full = pf.RESIDENT_FULL_SET.help[RESIDENT]
+    assert "일반공급 ①지역 묶음" in pf.RESIDENT_BLOCK_SET.prompt_head
+    assert "전체 텍스트" in pf.RESIDENT_FULL_SET.prompt_head
+    full = pf.RESIDENT_FULL_SET.descriptions[RESIDENT]
     assert full.index("지역우선 공급기준 표") < full.index("해당지역 거주자 우선 문장")
     assert "다자녀" in full and "읽지 않는다" in full
     assert "한 줄, 길어도 연속된 두 줄" in full and "실제로 들어 있는 쪽의 번호" in full
-    assert "한 줄, 길어도" not in pf.RESIDENT_BLOCK_SET.help[RESIDENT]  # 묶음 쪽은 고치지 않았다
+    assert (
+        "한 줄, 길어도" not in pf.RESIDENT_BLOCK_SET.descriptions[RESIDENT]
+    )  # 묶음 쪽은 고치지 않았다
 
 
 @pytest.mark.parametrize(
@@ -686,7 +690,7 @@ def test_a_notice_over_the_context_limit_is_skipped_not_fatal(raw_and_labels, tm
 def test_a_value_with_no_ground_on_the_page_is_blank_and_the_reason_is_reported(
     raw_and_labels, tmp_path
 ):
-    from cheongyak_extract.extract import NEITHER_IN_PAGE
+    from cheongyak_extract.extract.field_extractor import NEITHER_IN_PAGE
 
     def ask(prompt):
         if "공고A" not in prompt or "다음 1개 필드" in prompt:

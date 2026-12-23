@@ -17,8 +17,8 @@ def fake_llm(monkeypatch):
         made.append((model, str(cache_dir)))
         return ASK
 
-    monkeypatch.setattr(cli, "make_ask", make)
-    monkeypatch.setattr(cli, "model_from_env", lambda: "m-env")
+    monkeypatch.setattr(cli, "LlmAsk", make)
+    monkeypatch.setattr(cli, "read_model_name", lambda: "m-env")
     return made
 
 
@@ -121,10 +121,10 @@ def test_eval_regex_makes_no_llm_client_and_needs_no_api_key(monkeypatch, fake_l
     monkeypatch.setattr(
         cli, "evaluate", lambda pbnos, raw, ask, *a, **k: calls.append(ask) or Result([], 1, [])
     )
-    monkeypatch.setattr(cli, "model_from_env", lambda: pytest.fail("모델을 읽지 않는다"))
+    monkeypatch.setattr(cli, "read_model_name", lambda: pytest.fail("모델을 읽지 않는다"))
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md", "--extractor", "regex"]) == 0
     assert calls == [None]  # ask가 없으면 evaluate가 정규식으로 뽑는다
-    assert fake_llm == []  # make_ask를 부르지 않는다
+    assert fake_llm == []  # LlmAsk를 부르지 않는다
 
 
 def test_eval_rejects_unknown_extractor():
@@ -153,7 +153,7 @@ def test_fetch_passes_page_n_and_raw_dir_and_prints_the_fetched_numbers(monkeypa
         raise AssertionError("fetch는 LLM을 만들지 않는다")
 
     monkeypatch.setattr(cli, "NoticeFetcher", Spy)
-    monkeypatch.setattr(cli, "make_ask", no_llm)
+    monkeypatch.setattr(cli, "LlmAsk", no_llm)
     assert cli.main(["fetch", "--start-page", "2", "--n", "20"]) == 0
     assert calls == [("data/raw", 2, 20)]
     assert "2026000508 2026000507" in capsys.readouterr().out
@@ -186,7 +186,7 @@ def test_check_raw_reads_data_raw_writes_the_report_and_needs_no_llm(monkeypatch
     monkeypatch.setattr(cli, "check_raw_dir", fake)
     assert cli.main(["check-raw"]) == 0
     assert calls == [("data/raw", "reports/raw.md")]
-    assert fake_llm == []  # make_ask를 부르지 않는다
+    assert fake_llm == []  # LlmAsk를 부르지 않는다
     assert "수집된 공고 2건" in capsys.readouterr().out
 
 
@@ -211,7 +211,7 @@ def test_check_truth_command_makes_no_client_and_passes_paths(monkeypatch):
 
     monkeypatch.setattr(cli, "run_check", spy)
     monkeypatch.setattr(cli, "open_client", no_network)
-    monkeypatch.setattr(cli, "make_ask", no_network)
+    monkeypatch.setattr(cli, "LlmAsk", no_network)
     monkeypatch.setattr(
         cli, "_new_pbnos", lambda: ["2026000001", "2026000002"]
     )  # reports/extract-new.md 맨 위 목록
@@ -271,7 +271,7 @@ def test_eval_pdf_passes_the_set_labels_and_one_ask_per_field_group(
         schemas.append(schema)
         return ASK if schema == TWO_FIELD_SET.schema else resident_ask
 
-    monkeypatch.setattr(cli, "make_ask", make)
+    monkeypatch.setattr(cli, "LlmAsk", make)
     monkeypatch.setattr(cli, "evaluate_pdf", lambda *a, **k: calls.append((a, k)) or pdf_result())
 
     def no_network(*a, **k):
@@ -365,7 +365,7 @@ def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, caps
 
     monkeypatch.setattr(cli, "run_judge", spy)
     monkeypatch.setattr(cli, "open_client", no_network)
-    monkeypatch.setattr(cli, "make_ask", no_network)
+    monkeypatch.setattr(cli, "LlmAsk", no_network)
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001", "2026000002"])
     assert cli.main(["judge-source"]) == 0
     assert calls == [

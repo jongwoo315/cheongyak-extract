@@ -10,9 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from cheongyak_extract import extract as ex_reason
 from cheongyak_extract.constants import FIELDS
-from cheongyak_extract.extract import RULES, build_prompt, extract
+from cheongyak_extract.extract.field_extractor import RULES, VALUE_NOT_IN_EVIDENCE, FieldExtractor
+from cheongyak_extract.extract.field_set import EIGHT_FIELDS
+from cheongyak_extract.utils.text import remove_whitespace
 
 LLM_FIXTURES = Path(__file__).parent / "fixtures" / "llm"
 TUNE_NOTICES = (
@@ -46,7 +47,7 @@ def test_recorded_responses_were_received_with_the_current_prompt():
     # 공고문 PDF가 없어 프롬프트 전체를 다시 만들 수 없다. 지시문 부분(머리말·필드 정의)의 해시를
     # 녹화 때 적어 두고, 프롬프트를 고치면 이 테스트가 깨져 응답을 다시 녹화하게 한다.
     recorded = (LLM_FIXTURES / "prompt.sha256").read_text(encoding="utf-8").strip()
-    assert hashlib.sha256(build_prompt([]).encode()).hexdigest() == recorded
+    assert hashlib.sha256(EIGHT_FIELDS.build_prompt([]).encode()).hexdigest() == recorded
 
 
 def test_there_is_one_recorded_response_per_tuning_notice():
@@ -65,7 +66,7 @@ def test_recorded_response_has_strict_shape(pbno):
 @pytest.mark.parametrize("pbno", TUNE_NOTICES)
 def test_replay_passes_every_filter_rule_and_keeps_all_eight_fields(pbno, rule):
     text, body = load(pbno)
-    out = extract(pages_from_evidence(body), lambda prompt: text, rule)
+    out = FieldExtractor(lambda prompt: text).extract(pages_from_evidence(body), rule)
     assert out.blank_reasons == {}
     assert tuple(out.fields) == FIELDS
     for f in FIELDS:
@@ -77,15 +78,15 @@ def test_replay_passes_every_filter_rule_and_keeps_all_eight_fields(pbno, rule):
 @pytest.mark.parametrize("pbno", TUNE_NOTICES)
 def test_replay_under_b_blanks_only_values_missing_from_their_evidence(pbno):
     text, body = load(pbno)
-    out = extract(pages_from_evidence(body), lambda prompt: text, "B")
-    squash = ex_reason.remove_whitespace
+    out = FieldExtractor(lambda prompt: text).extract(pages_from_evidence(body), "B")
+    squash = remove_whitespace
     expected = {f for f in FIELDS if squash(body[f]["value"]) not in squash(body[f]["evidence"])}
     assert set(out.blank_reasons) == expected
-    assert set(out.blank_reasons.values()) <= {ex_reason.VALUE_NOT_IN_EVIDENCE}
+    assert set(out.blank_reasons.values()) <= {VALUE_NOT_IN_EVIDENCE}
 
 
 def test_replay_has_values_that_are_not_in_their_evidence_so_the_b_test_is_not_vacuous():
-    squash = ex_reason.remove_whitespace
+    squash = remove_whitespace
     missing = [
         (pbno, f)
         for pbno in TUNE_NOTICES
@@ -102,6 +103,6 @@ def test_replay_blanks_a_cell_when_neither_its_evidence_nor_its_value_is_on_the_
     pages = pages_from_evidence(body)
     body["계약일"]["evidence"] = "원문에 없는 문장"
     body["계약일"]["value"] = "원문에 없는 값"
-    out = extract(pages, lambda prompt: json.dumps(body, ensure_ascii=False), rule)
+    out = FieldExtractor(lambda prompt: json.dumps(body, ensure_ascii=False)).extract(pages, rule)
     assert "계약일" in out.blank_reasons
     assert out.fields["계약일"].value is None

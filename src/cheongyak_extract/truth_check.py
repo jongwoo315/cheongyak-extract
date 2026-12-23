@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from cheongyak_extract import compare
 from cheongyak_extract.constants import FIELDS, PDF_FIELDS
-from cheongyak_extract.extract import grounded
+from cheongyak_extract.extract.grounding import is_grounded
 from cheongyak_extract.normalize import normalize
 from cheongyak_extract.pdf_text import read_pages as pages
 from cheongyak_extract.report import _cell
@@ -78,7 +78,7 @@ def check_cells(
             page = lab["page"]
             pages = texts[pbno]
             found = lab["quote"] is None or (
-                1 <= page <= len(pages) and grounded(lab["quote"], pages[page - 1])
+                1 <= page <= len(pages) and is_grounded(lab["quote"], pages[page - 1])
             )
             same = normalize(f, truths[pbno][f]) == normalize(f, lab["value"])
             out.append(
@@ -305,7 +305,7 @@ def ungrounded_judge(rows: list[dict], texts: dict[str, list[str]]) -> list[dict
         body = texts[r["pbno"]]
         if not (r["page"] is not None and 1 <= r["page"] <= len(body)):
             out.append(r)
-        elif not grounded(r["quote"], body[r["page"] - 1]):
+        elif not is_grounded(r["quote"], body[r["page"] - 1]):
             out.append(r)
     return out
 

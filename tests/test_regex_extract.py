@@ -1,6 +1,6 @@
 from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.extract.regex_extract import regex_extract
 from cheongyak_extract.models import EMPTY_EXTRACTION
-from cheongyak_extract.regex_extract import regex_extract
 
 PAGE1 = """\
 GTX운정중앙역 시티프라디움 4단지 입주자모집공고

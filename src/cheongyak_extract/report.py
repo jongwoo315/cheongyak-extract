@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 
-from cheongyak_extract.extract import (
+from cheongyak_extract.extract.field_extractor import (
     BAD_CELL,
     BAD_JSON,
     BAD_PAGE,
@@ -10,8 +10,8 @@ from cheongyak_extract.extract import (
     NO_KEY,
     RULE_BLANKS,
     RULES,
-    grounded,
 )
+from cheongyak_extract.extract.grounding import is_grounded
 from cheongyak_extract.models import EMPTY_EXTRACTION, Extraction, ExtractionResult, TokenUsage
 from cheongyak_extract.normalize import normalize
 
@@ -97,12 +97,12 @@ def metrics(docs: list[Doc], fields: tuple[str, ...]) -> list[FieldMetrics]:
                 blank += state == "blank"
                 wrong += state == "wrong"
                 ungrounded += d.blank_reasons.get(f) in RULE_BLANKS
-            if not _empty(ex.value) and not grounded(ex.evidence, "\n".join(d.pages)):
+            if not _empty(ex.value) and not is_grounded(ex.evidence, "\n".join(d.pages)):
                 fabricated += 1
             if ex.page is not None:
                 paged += 1
                 in_range = 1 <= ex.page <= len(d.pages)
-                page_ok += in_range and grounded(ex.evidence, d.pages[ex.page - 1])
+                page_ok += in_range and is_grounded(ex.evidence, d.pages[ex.page - 1])
         out.append(
             FieldMetrics(
                 f,

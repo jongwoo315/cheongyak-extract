@@ -1,7 +1,7 @@
 import pytest
 
-from cheongyak_extract import extract as ex
 from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.extract import field_extractor as ex
 from cheongyak_extract.models import Extraction, ExtractionResult, TokenUsage
 from cheongyak_extract.report import (
     Doc,

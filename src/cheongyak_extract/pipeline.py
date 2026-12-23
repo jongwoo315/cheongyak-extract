@@ -10,10 +10,10 @@ import httpx
 from cheongyak_extract.collect.notice_fetcher import NoticeFetcher
 from cheongyak_extract.constants import FIELDS
 from cheongyak_extract.errors import BadResponse, ContextExceeded, Skipped, UnusableNotice
-from cheongyak_extract.extract import DEFAULT_RULE, extract_rules
+from cheongyak_extract.extract.field_extractor import DEFAULT_RULE, FieldExtractor
+from cheongyak_extract.extract.regex_extract import regex_extract
 from cheongyak_extract.models import Ask
 from cheongyak_extract.pdf_text import read_pages as pages
-from cheongyak_extract.regex_extract import regex_extract
 from cheongyak_extract.report import (
     Doc,
     FieldMetrics,
@@ -56,7 +56,7 @@ def _analyze(pbno: str, out: Path, ask: Ask | None, sort: bool = True, mode: str
     if ask is None:
         return Doc(pbno, truth, regex_extract(text), text)
     try:
-        by_rule = extract_rules(text, ask)
+        by_rule = FieldExtractor(ask).extract_by_rule(text)
     except ContextExceeded as e:
         raise UnusableNotice(f"컨텍스트 한도 초과: {e}") from e
     except BadResponse as e:  # 이 공고의 응답만 못 쓴다. 인증·한도 오류는 잡지 않고 멈춘다

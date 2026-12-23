@@ -14,7 +14,9 @@ from typing import NamedTuple
 from cheongyak_extract.collect.raw_check import summarize_raw_dir
 from cheongyak_extract.constants import INCOME, PDF_FIELDS, RESALE, RESIDENT
 from cheongyak_extract.errors import BadResponse, ContextExceeded
-from cheongyak_extract.extract import BAD_CELL, BAD_JSON, NO_KEY, FieldSet, extract, grounded
+from cheongyak_extract.extract.field_extractor import BAD_CELL, BAD_JSON, NO_KEY, FieldExtractor
+from cheongyak_extract.extract.field_set import FieldSet
+from cheongyak_extract.extract.grounding import is_grounded
 from cheongyak_extract.models import Ask, Extraction
 from cheongyak_extract.pdf_text import has_text
 from cheongyak_extract.pdf_text import read_pages as pdf_pages
@@ -444,7 +446,7 @@ def _problems(field: str, raw: dict, texts: list[str]) -> tuple[str, ...]:
         return ()
     found: list[str] = []
     page = raw["page"]
-    if not (1 <= page <= len(texts) and grounded(raw["quote"], texts[page - 1])):
+    if not (1 <= page <= len(texts) and is_grounded(raw["quote"], texts[page - 1])):
         found.append(QUOTE_NOT_ON_PAGE)
     if normal_form(field, raw["value"]) is None:
         found.append(NO_NORMAL_FORM)
@@ -458,7 +460,7 @@ def _problems(field: str, raw: dict, texts: list[str]) -> tuple[str, ...]:
 def _resident_problems(raw: dict, texts: list[str]) -> list[str]:
     found = []
     if block := resident_block(texts):
-        if not grounded(raw["quote"], block.text):
+        if not is_grounded(raw["quote"], block.text):
             found.append(QUOTE_OUTSIDE_BLOCK)
     elif not any(mark in (raw["note"] or "") for mark in (RULE_2_MARK, RULE_3_MARK)):
         found.append(NO_RULE_NOTE)
@@ -875,13 +877,13 @@ def _extract_notice(
     if block := resident_block(pages):
         shown = [""] * (block.page - 1) + [block.text]  # 근거는 이 쪽, 이 묶음 안에서만 인정한다
         fields_for, source = _BLOCK_SETS[block.rule]
-        got = extract(shown, resident_ask, fields=fields_for, only=block.page)
+        got = FieldExtractor(resident_ask, fields_for).extract(shown, only_page=block.page)
     else:
-        got = extract(pages, resident_ask, fields=RESIDENT_FULL_SET)
+        got = FieldExtractor(resident_ask, RESIDENT_FULL_SET).extract(pages)
         source = FROM_WHOLE
     fields, blanked, tokens = dict(got.fields), dict(got.blank_reasons), _used(resident_ask)
     if others:
-        more = extract(pages, ask, fields=TWO_FIELD_SET)
+        more = FieldExtractor(ask, TWO_FIELD_SET).extract(pages)
         fields.update(more.fields)
         blanked.update(more.blank_reasons)
         tokens += _used(ask)

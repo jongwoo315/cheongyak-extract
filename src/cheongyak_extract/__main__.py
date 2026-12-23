@@ -6,7 +6,7 @@ from cheongyak_extract.collect.notice_fetcher import NoticeFetcher, open_client
 from cheongyak_extract.collect.raw_check import check_raw_dir
 from cheongyak_extract.compare import parse_pbnos
 from cheongyak_extract.constants import TEXT_MODES
-from cheongyak_extract.llm import make_ask, model_from_env
+from cheongyak_extract.extract.llm_ask import LlmAsk, read_model_name
 from cheongyak_extract.measure import measure_normalize
 from cheongyak_extract.pdf_fields import (
     RESIDENT_BLOCK_SET,
@@ -135,9 +135,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if not bad else 1
 
     if args.cmd == "eval-pdf":
-        model = model_from_env()
-        ask = make_ask(model, LLM_CACHE, schema=TWO_FIELD_SET.schema)  # 전매제한·신혼부부
-        resident_ask = make_ask(model, LLM_CACHE, schema=RESIDENT_BLOCK_SET.schema)  # 거주지
+        model = read_model_name()
+        ask = LlmAsk(model, LLM_CACHE, schema=TWO_FIELD_SET.schema)  # 전매제한·신혼부부
+        resident_ask = LlmAsk(model, LLM_CACHE, schema=RESIDENT_BLOCK_SET.schema)  # 거주지
         labels = PDF_LABELS if args.which == "tune" else RESIDENT_LABELS
         try:
             result = evaluate_pdf(
@@ -205,12 +205,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "eval":
         # regex면 OpenAI 클라이언트를 만들지 않는다. 키가 없어도 돈다
-        ask = make_ask(model_from_env(), LLM_CACHE) if args.extractor == "llm" else None
+        ask = LlmAsk(read_model_name(), LLM_CACHE) if args.extractor == "llm" else None
         modes = tuple(dict.fromkeys(args.text))
         result = evaluate(args.pbno, RAW_DIR, ask, args.out, sort=not args.no_sort, modes=modes)
         return 0 if result.processed == len(args.pbno) * len(modes) else 1
 
-    ask = make_ask(model_from_env(), LLM_CACHE)
+    ask = LlmAsk(read_model_name(), LLM_CACHE)
     with open_client() as client:
         result = run(args.n, client, RAW_DIR, args.out, ask)
     # 정답 있음이 0이면 정확도·빈 칸이 `—`로 나와 추출 결과를 읽을 수 없다. 통과로 치지 않는다.
