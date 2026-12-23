@@ -5,6 +5,7 @@ from cheongyak_extract.collect.notice_fetcher import FetchResult, NoticeFetcher
 from cheongyak_extract.evaluate.metrics import FieldMetrics
 from cheongyak_extract.evaluate.pipeline import EvalPipeline, EvalResult
 from cheongyak_extract.models import SkippedNotice
+from cheongyak_extract.pdf_only.evaluator import PdfFieldEvaluator
 from cheongyak_extract.truth_check import Checked
 
 ASK = object()
@@ -271,9 +272,9 @@ def test_check_truth_exits_1_when_a_quote_is_not_found(monkeypatch, capsys):
 
 
 def pdf_result(skipped=(), problems=()):
-    from cheongyak_extract.pdf_fields import PdfResult
+    from cheongyak_extract.pdf_only.scores import PdfEvalResult
 
-    return PdfResult([], list(skipped), list(problems), 0)
+    return PdfEvalResult([], list(skipped), list(problems), 0)
 
 
 @pytest.mark.parametrize(
@@ -282,7 +283,7 @@ def pdf_result(skipped=(), problems=()):
 def test_eval_pdf_passes_the_set_labels_and_one_ask_per_field_group(
     monkeypatch, fake_llm, which, labels
 ):
-    from cheongyak_extract.pdf_fields import RESIDENT_BLOCK_SET, TWO_FIELD_SET
+    from cheongyak_extract.pdf_only.field_sets import RESIDENT_BLOCK_SET, TWO_FIELD_SET
 
     calls, schemas = [], []
     resident_ask = object()
@@ -292,22 +293,23 @@ def test_eval_pdf_passes_the_set_labels_and_one_ask_per_field_group(
         return ASK if schema == TWO_FIELD_SET.schema else resident_ask
 
     monkeypatch.setattr(cli, "LlmAsk", make)
-    monkeypatch.setattr(cli, "evaluate_pdf", lambda *a, **k: calls.append((a, k)) or pdf_result())
+    monkeypatch.setattr(PdfFieldEvaluator, "evaluate", lambda *a: calls.append(a) or pdf_result())
 
     def no_network(*a, **k):
         raise AssertionError("eval-pdf는 청약홈에 요청하지 않는다")
 
     monkeypatch.setattr(cli, "open_client", no_network)
     assert cli.main(["eval-pdf", "--set", which, "--out", "reports/x.md"]) == 0
-    (set_name, raw_dir, got_labels, ask, out), kw = calls[0]
-    assert (set_name, str(raw_dir), str(got_labels), ask, str(out)) == (
+    evaluator, set_name, got_labels, out = calls[0]
+    paths = (str(evaluator.raw_dir), str(got_labels), evaluator.ask, str(out))
+    assert (set_name, *paths) == (
         which,
         "data/raw",
         labels,
         ASK,
         "reports/x.md",
     )
-    assert kw == {"resident_ask": resident_ask}
+    assert evaluator.resident_ask is resident_ask
     assert schemas == [TWO_FIELD_SET.schema, RESIDENT_BLOCK_SET.schema]
 
 
@@ -320,13 +322,17 @@ def test_eval_pdf_requires_a_valid_set_and_out():
 
 
 def test_eval_pdf_exits_1_when_a_notice_was_skipped_or_a_label_was_flagged(monkeypatch):
-    from cheongyak_extract.pdf_fields import LabelCell
+    from cheongyak_extract.pdf_only.labels import LabelCell
 
     args = ["eval-pdf", "--set", "test", "--out", "x.md"]
-    monkeypatch.setattr(cli, "evaluate_pdf", lambda *a, **k: pdf_result([("A", "응답 없음")]))
+    monkeypatch.setattr(
+        PdfFieldEvaluator, "evaluate", lambda *a, **k: pdf_result([SkippedNotice("A", "응답 없음")])
+    )
     assert cli.main(args) == 1
     flagged = LabelCell("A", "f", "v", "q", 1, None, ("quote가 그 쪽 텍스트에 없음",))
-    monkeypatch.setattr(cli, "evaluate_pdf", lambda *a, **k: pdf_result(problems=[flagged]))
+    monkeypatch.setattr(
+        PdfFieldEvaluator, "evaluate", lambda *a, **k: pdf_result(problems=[flagged])
+    )
     assert cli.main(args) == 1
 
 
@@ -334,13 +340,13 @@ def test_eval_pdf_exits_1_with_a_message_when_labels_are_broken(monkeypatch, cap
     def boom(*a, **k):
         raise ValueError("칸이 149개다")
 
-    monkeypatch.setattr(cli, "evaluate_pdf", boom)
+    monkeypatch.setattr(PdfFieldEvaluator, "evaluate", boom)
     assert cli.main(["eval-pdf", "--set", "tune", "--out", "x.md"]) == 1
     assert "칸이 149개다" in capsys.readouterr().err
 
 
 def test_check_pdf_labels_makes_no_llm_and_exits_1_on_a_flagged_cell(monkeypatch, fake_llm, capsys):
-    from cheongyak_extract.pdf_fields import LabelCell
+    from cheongyak_extract.pdf_only.labels import LabelCell
 
     calls = []
     flagged = LabelCell("A", "f", "v", "q", 1, None, ("quote가 그 쪽 텍스트에 없음",))

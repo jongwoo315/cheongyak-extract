@@ -9,14 +9,13 @@ from cheongyak_extract.evaluate.pipeline import EvalPipeline
 from cheongyak_extract.evaluate.reports.committed_reports import parse_pbnos
 from cheongyak_extract.evaluate.reports.normalize_effect import measure_normalize_effect
 from cheongyak_extract.extract.llm_ask import LlmAsk, read_model_name
-from cheongyak_extract.pdf_fields import (
-    RESIDENT_BLOCK_SET,
-    TWO_FIELD_SET,
-    check_pdf_labels,
-    evaluate_pdf,
+from cheongyak_extract.pdf_only.evaluator import PdfFieldEvaluator
+from cheongyak_extract.pdf_only.field_sets import RESIDENT_BLOCK_SET, TWO_FIELD_SET
+from cheongyak_extract.pdf_only.reports.label_report import check_pdf_labels
+from cheongyak_extract.pdf_only.reports.resident_bound import (
+    write_comparison_report,
+    write_snapshots,
 )
-from cheongyak_extract.resident_bound import report as resident_bound_report
-from cheongyak_extract.resident_bound import snapshot
 from cheongyak_extract.truth_check import missing_material, run_check, run_judge
 
 RAW_DIR = Path("data/raw")
@@ -117,11 +116,11 @@ def main(argv: list[str] | None = None) -> int:
                 "uv run python -m cheongyak_extract snapshot-resident-bound "
                 f"--compare-to {args.compare_to} --out {args.out}"
             )
-            resident_bound_report(RAW_DIR, args.compare_to, args.out, cmd, "a51fe89")
+            write_comparison_report(RAW_DIR, args.compare_to, args.out, cmd, "a51fe89")
             print(f"비교 리포트를 {args.out}에 썼다")
             return 0
-        got = snapshot(RAW_DIR, args.out)
-        print(f"공고 {len(got)}건, 묶음 있음 {sum(v['rule'] is not None for v in got.values())}건")
+        got = write_snapshots(RAW_DIR, args.out)
+        print(f"공고 {len(got)}건, 묶음 있음 {sum(v.rule is not None for v in got.values())}건")
         return 0
 
     if args.cmd == "check-pdf-labels":
@@ -140,17 +139,17 @@ def main(argv: list[str] | None = None) -> int:
         resident_ask = LlmAsk(model, LLM_CACHE, schema=RESIDENT_BLOCK_SET.schema)  # 거주지
         labels = PDF_LABELS if args.which == "tune" else RESIDENT_LABELS
         try:
-            result = evaluate_pdf(
-                args.which, RAW_DIR, labels, ask, args.out, resident_ask=resident_ask
+            result = PdfFieldEvaluator(RAW_DIR, ask, resident_ask).evaluate(
+                args.which, labels, args.out
             )
         except (ValueError, OSError, RuntimeError) as e:  # 정답 파일이 깨졌거나 PDF를 못 연다
             print(f"잴 수 없다: {e}", file=sys.stderr)
             return 1
         print(
             f"칸 {len(result.cells)}개, 건너뛴 공고 {len(result.skipped)}건, "
-            f"정답 검사에 걸린 칸 {len(result.label_problems)}개, 입력 토큰 {result.input_tokens:,}"
+            f"정답 검사에 걸린 칸 {len(result.flagged_labels)}개, 입력 토큰 {result.input_tokens:,}"
         )
-        return 0 if not result.skipped and not result.label_problems else 1
+        return 0 if not result.skipped and not result.flagged_labels else 1
 
     if args.cmd == "check-truth":
         try:
