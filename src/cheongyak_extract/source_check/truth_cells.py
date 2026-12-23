@@ -119,10 +119,12 @@ def _read_notice_labels(
         raise LabelFileError(f"{pbno}: 공고의 라벨은 필드를 키로 하는 객체여야 한다")
     if extra := set(notice) - set(fields):
         raise LabelFileError(f"{pbno}: 라벨에 필드가 더 있다: {sorted(extra)}")
+    labels = {}
     for name in fields:
         if name not in notice:
             raise LabelFileError(f"{pbno}: 라벨에 필드 {name}이(가) 없다")
-    return {name: parse_quoted_value(f"{pbno} {name}", notice[name]) for name in fields}
+        labels[name] = parse_quoted_value(f"{pbno} {name}", notice[name])
+    return labels
 
 
 def _match_cell(

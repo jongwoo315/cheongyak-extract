@@ -2,14 +2,14 @@
  "schema_version": 2,
  "diagram_type": "workflow",
  "meta": {
-  "title": "cheongyak-extract 전체 흐름 — #184 PR #15",
+  "title": "cheongyak-extract 전체 흐름 — #259 리팩토링",
   "locale": "ko",
   "quality_profile": "showcase",
-  "output": "workflow-184-full.html",
+  "output": "workflow-259-full.html",
   "repository": {
    "url": "https://github.com/jongwoo315/cheongyak-extract",
    "provider": "github",
-   "revision": "1ae6fe8c892fda3cf8f2e57242f7b86e533f92e5"
+   "revision": "dd0ec0b9b8297d0181f6c54e8a05fc3abadcaa1b"
   }
  },
  "lanes": [
@@ -40,6 +40,10 @@
   {
    "id": "measure",
    "label": "149건 거주지 묶음 비교 (snapshot-resident-bound)"
+  },
+  {
+   "id": "refactor",
+   "label": "#259 변경 전후 비교 (한 번만)"
   }
  ],
  "mainPath": [
@@ -184,8 +188,8 @@
    "col": 2,
    "type": "backend",
    "label": "거주지 묶음 찾기",
-   "sublabel": "[바뀜] 규칙 1 줄 상한 · 규칙 3 절 한정",
-   "tag": "조건 바뀜",
+   "sublabel": "규칙 1 줄 상한 · 규칙 3 절 한정",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/cheongyak_extract/pdf_only/resident_block.py",
@@ -370,8 +374,8 @@
    "col": 2,
    "type": "backend",
    "label": "149건 묶음 다시 고르기",
-   "sublabel": "[새로] 규칙·쪽·글자 수·줄 수·본문",
-   "tag": "새로 생김",
+   "sublabel": "규칙·쪽·글자 수·줄 수·본문",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/cheongyak_extract/pdf_only/reports/resident_bound.py",
@@ -396,8 +400,8 @@
    "col": 3,
    "type": "database",
    "label": "고치기 전 값과 비교",
-   "sublabel": "[새로] 바뀐 공고 4건 · PDF 전체 0/149",
-   "tag": "새로 생김",
+   "sublabel": "바뀐 공고 4건 · PDF 전체 0/149",
+   "tag": "그대로",
    "sources": [
     {
      "path": "src/cheongyak_extract/pdf_only/reports/resident_bound.py",
@@ -411,6 +415,36 @@
     {
      "path": "reports/resident-bound.md",
      "label": "비교 리포트"
+    }
+   ]
+  },
+  {
+   "id": "newrun",
+   "lane": "refactor",
+   "col": 2,
+   "type": "backend",
+   "label": "새 코드로 명령 실행",
+   "sublabel": "[새로] 명령 23개 + 가짜 LLM 응답",
+   "tag": "새로 생김",
+   "sources": [
+    {
+     "path": "docs/plans/259-1223-plan-code-style.md",
+     "label": "통과 기준 1·2"
+    }
+   ]
+  },
+  {
+   "id": "same",
+   "lane": "refactor",
+   "col": 3,
+   "type": "database",
+   "label": "옛 코드의 출력과 비교",
+   "sublabel": "[새로] 글자까지 같은가",
+   "tag": "새로 생김",
+   "sources": [
+    {
+     "path": "docs/plans/259-1223-plan-code-style.md",
+     "label": "실패 징후 2"
     }
    ]
   }
@@ -541,6 +575,11 @@
    "id": "e-snap-compare",
    "from": "snap",
    "to": "compare"
+  },
+  {
+   "id": "e-new-same",
+   "from": "newrun",
+   "to": "same"
   }
  ],
  "cards": [
@@ -548,7 +587,7 @@
    "dot": "cyan",
    "title": "읽는 법",
    "items": [
-    "[새로]·[바뀜]은 PR #14 머지(a51fe89) 대비 이번 PR이 바꾼 단계다. 나머지 단계는 그대로다",
+    "[새로]는 PR #15 머지(06d6a18) 대비 이번 PR에서 한 번 돌린 비교다. 다른 단계는 하는 일이 그대로이고 코드가 있는 파일만 바뀌었다",
     "거주지 묶음은 규칙 1(일반공급 ①지역 묶음) → 규칙 2(지역우선 공급기준 표) → 규칙 3(해당지역 우선 문장) 순서로 처음 찾은 것을 쓴다",
     "규칙 1 줄 상한은 ①지역 줄부터 글이 든 줄 5개까지 자르는 것이고, 규칙 3 절 한정은 문서에서 처음 나온 일반공급 절 제목 줄(목차 줄 제외) 아래에서만 문장을 찾는 것이다",
     "전매제한·신혼부부 소득 기준은 지금처럼 PDF 전체로 묻는다"

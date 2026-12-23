@@ -46,12 +46,12 @@ def judge_regex_cells(pbnos: list[str], raw_dir: Path) -> RegexResult:
     Returns:
         칸마다 상태와 값, 건너뛴 공고.
     """
-    analyzer = NoticeAnalyzer(ask=None)
+    analyzer = NoticeAnalyzer(raw_dir, ask=None)
     cells: list[RegexCell] = []
     skipped: list[SkippedNotice] = []
     for pbno in pbnos:
         try:
-            doc = analyzer.analyze(raw_dir / pbno)
+            doc = analyzer.analyze(pbno)
         except UnusableNotice as error:
             skipped.append(SkippedNotice(pbno, str(error)))
             continue

@@ -112,7 +112,7 @@ def write_comparison_report(
     before = {pbno: BlockSnapshot(**snapshot) for pbno, snapshot in data.items()}
     comparison = BoundComparison(before, _read_all_pages(raw_dir))
     markdown = comparison.render(command, base_commit)
-    write_text_file(report_path, markdown)
+    report_path.write_text(markdown, encoding="utf-8")
     return markdown
 
 

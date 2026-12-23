@@ -47,12 +47,12 @@ class EvalPipeline:
         self.raw_dir = raw_dir
         self.report_path = report_path
         self.ask = ask
-        self._analyzer = NoticeAnalyzer(ask)
+        self._analyzer = NoticeAnalyzer(raw_dir, ask)
 
     def evaluate_latest_notices(
         self, count: int, client: httpx.Client, pause: Callable[[float], None] = time.sleep
     ) -> EvalResult:
-        """청약홈 목록 첫 쪽부터 공고를 받아 count건을 추출한다.
+        """청약홈 목록 첫 쪽의 공고를 받아 많아야 count건을 추출한다. 다음 쪽은 읽지 않는다.
 
         Args:
             count: 추출할 공고 수.
@@ -69,7 +69,7 @@ class EvalPipeline:
             if len(docs) == count:
                 break
             try:
-                notice_dir = fetcher.download_notice(notice)
+                fetcher.download_notice(notice)
             except Skipped as error:
                 skipped.append(SkippedNotice(notice.pbno, str(error)))
                 continue
@@ -78,7 +78,7 @@ class EvalPipeline:
                 skipped.append(SkippedNotice(notice.pbno, reason))
                 continue
             try:
-                docs.append(self._analyzer.analyze(notice_dir))
+                docs.append(self._analyzer.analyze(notice.pbno))
             except UnusableNotice as error:
                 skipped.append(SkippedNotice(notice.pbno, str(error)))
         return self._write_report("run 리포트", {"T0": docs}, skipped)
@@ -100,11 +100,10 @@ class EvalPipeline:
         skipped: list[SkippedNotice] = []
         for pbno in pbnos:
             for mode in modes:
-                notice_dir = self.raw_dir / pbno
                 try:
-                    docs_by_mode[mode].append(self._analyzer.analyze(notice_dir, sort, mode))
+                    docs_by_mode[mode].append(self._analyzer.analyze(pbno, sort, mode))
                 except UnusableNotice as error:
-                    reason = f"{notice_dir}: {error}"
+                    reason = f"{self.raw_dir / pbno}: {error}"
                     if len(modes) > 1:
                         reason = f"{mode}: {reason}"
                     skipped.append(SkippedNotice(pbno, reason))

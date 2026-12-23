@@ -15,19 +15,21 @@ from cheongyak_extract.utils.text import is_blank
 class NoticeAnalyzer:
     """공고 폴더(data/raw/<공고번호>/)를 읽어 Doc을 만든다."""
 
-    def __init__(self, ask: Ask | None) -> None:
-        """추출 방법을 정한다.
+    def __init__(self, raw_dir: Path, ask: Ask | None) -> None:
+        """읽을 폴더와 추출 방법을 정한다.
 
         Args:
+            raw_dir: 공고 폴더들이 있는 폴더(data/raw).
             ask: LLM을 부르는 함수. None이면 LLM 대신 정규식으로 뽑는다.
         """
+        self._raw_dir = raw_dir
         self._extractor = FieldExtractor(ask) if ask else None
 
-    def analyze(self, notice_dir: Path, sort: bool = True, mode: str = "T0") -> Doc:
+    def analyze(self, pbno: str, sort: bool = True, mode: str = "T0") -> Doc:
         """공고 하나에서 필드를 뽑고 정답을 붙인다.
 
         Args:
-            notice_dir: detail.html과 notice.pdf가 있는 폴더. 폴더 이름이 공고 번호다.
+            pbno: 공고 번호.
             sort: PDF 텍스트를 읽는 순서로 뽑을지 정한다.
             mode: PDF 텍스트 방식. constants.TEXT_MODES 중 하나.
 
@@ -37,13 +39,14 @@ class NoticeAnalyzer:
         Raises:
             UnusableNotice: 파일이 없거나, PDF를 읽을 수 없거나, LLM 응답을 쓸 수 없을 때.
         """
+        notice_dir = self._raw_dir / pbno
         for name in ("detail.html", "notice.pdf"):
             if not (notice_dir / name).exists():
                 raise UnusableNotice(f"{name} 없음")
         pages = self._read_notice_pages(notice_dir / "notice.pdf", sort, mode)
         truth = read_truth(notice_dir / "detail.html")
         if self._extractor is None:
-            return Doc(notice_dir.name, truth, regex_extract(pages), pages)
+            return Doc(pbno, truth, regex_extract(pages), pages)
         try:
             results = self._extractor.extract_by_rule(pages)
         except ContextExceeded as error:
@@ -53,7 +56,7 @@ class NoticeAnalyzer:
             raise UnusableNotice(f"LLM 응답을 쓸 수 없음: {error}") from error
         chosen = results[DEFAULT_RULE]
         return Doc(
-            pbno=notice_dir.name,
+            pbno=pbno,
             truth=truth,
             extracted=chosen.fields,
             pages=pages,

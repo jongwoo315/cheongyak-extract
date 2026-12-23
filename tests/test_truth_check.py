@@ -456,7 +456,7 @@ def test_load_judge_rejects_a_non_list(tmp_path):
         JudgeFile.read(write_json(tmp_path, {"cells": []}))
 
 
-def test_merge_judge_without_a_file_returns_the_picked_cells(tmp_path):
+def test_written_judge_file_reads_back_as_the_picked_cells(tmp_path):
     # 파일이 없으면 고른 칸을 그대로 파일로 쓴다(judge_sources). 그 파일을 읽어도 같은 칸이다
     picked = [judge_cell()]
     write_judge_rows(tmp_path / "judge.json", picked)
@@ -529,7 +529,7 @@ def test_dropped_judge_keeps_a_cell_jw_has_not_judged():
     assert [r.jw for r in got] == [None]
 
 
-def test_dropped_judge_without_a_file_has_nothing_to_drop():
+def test_dropped_judge_with_an_empty_file_has_nothing_to_drop():
     assert dropped_judge([same_cell("시공사")], {}, [], []) == []
 
 
@@ -734,7 +734,7 @@ def test_run_judge_creates_the_judge_file_with_empty_jw_and_writes_the_report(tm
     assert all(r["jw"] is None and r["jw_note"] is None for r in filed)
     text = out.read_text(encoding="utf-8")
     assert "jw 판정 전" in text and f"판정할 칸 {len(filed)}/8" in text
-    assert got.total == 8 and got.ungrounded == []
+    assert got.total == 8 and got.ungrounded == [] and got.dropped == []
 
 
 def test_run_judge_reads_the_filled_file_without_overwriting_it(tmp_path):

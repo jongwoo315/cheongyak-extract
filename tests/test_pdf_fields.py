@@ -28,7 +28,7 @@ from cheongyak_extract.pdf_only.labels import (
     load_label_file,
 )
 from cheongyak_extract.pdf_only.reports import label_report
-from cheongyak_extract.pdf_only.reports.label_report import write_label_report
+from cheongyak_extract.pdf_only.reports.label_report import check_pdf_labels
 from cheongyak_extract.pdf_only.reports.score_report import FROM_RULE, FROM_WHOLE
 from cheongyak_extract.pdf_only.resident_block import (
     LinePosition,
@@ -818,8 +818,18 @@ def test_pick_resident_takes_30_from_the_sorted_rest_with_seed_1522():
     assert len(got.test) == 30 and not set(got.test) & set(used)
 
 
+def use_small_label_sets(monkeypatch, sizes):
+    """정답 파일마다 (공고, 칸 수)를 테스트용으로 바꾼다. 나머지는 실제 코드가 읽는다."""
+
+    def load_small(raw_dir, path, label_set, readable_pbnos):
+        split, cell_count = sizes[label_set]
+        return load_label_file(raw_dir, path, label_set, split, cell_count, readable_pbnos)
+
+    monkeypatch.setattr(label_report, "load_label_file", load_small)
+
+
 def test_labels_report_counts_blocks_rules_reasons_and_both_files(
-    raw_and_labels, resident_set, tmp_path
+    raw_and_labels, resident_set, tmp_path, monkeypatch
 ):
     raw, labels_path, split = raw_and_labels
     raw30, path30, split30 = resident_set
@@ -831,12 +841,8 @@ def test_labels_report_counts_blocks_rules_reasons_and_both_files(
     data["cells"]["A"][RESALE] = cell("6개월, 3년", "전매제한 3년", 1)  # 6이 quote에 없다
     labels_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "labels.md"
-    files = [
-        load_label_file(raw, labels_path, TUNE_SET, split, cell_count=12),
-        load_label_file(raw, path30, TEST_SET, split30, cell_count=2),
-    ]
-    write_label_report(raw, list_readable_pbnos(raw), files, out)
-    cells = [cell for file in files for cell in file.cells]
+    use_small_label_sets(monkeypatch, {TUNE_SET: (split, 12), TEST_SET: (split30, 2)})
+    cells = check_pdf_labels(raw, labels_path, path30, out)
     md = out.read_text(encoding="utf-8")
     assert len(cells) == 14 and len([c for c in cells if c.problems]) == 1
     # 공고 6건(T A B K P Q) 중 K·P에 묶음이 있다
@@ -877,11 +883,8 @@ def test_labels_report_names_the_rule_found_in_the_unsorted_text(
         lambda path, sort=True: real(path) if sort or path.parent.name != "A" else TABLE_PAGES,
     )
     out = tmp_path / "labels.md"
-    files = [
-        load_label_file(raw, labels_path, TUNE_SET, split, cell_count=12),
-        load_label_file(raw, path30, TEST_SET, split30, cell_count=2),
-    ]
-    write_label_report(raw, list_readable_pbnos(raw), files, out)
+    use_small_label_sets(monkeypatch, {TUNE_SET: (split, 12), TEST_SET: (split30, 2)})
+    check_pdf_labels(raw, labels_path, path30, out)
     md = out.read_text(encoding="utf-8")
     assert "| A | 순위 줄 0 · ①지역 줄 0 · 제목 줄 0 · 문장 0 | 규칙 2 |" in md
     assert "| Q | 순위 줄 0 · ①지역 줄 0 · 제목 줄 0 · 문장 0 | 없음 |" in md

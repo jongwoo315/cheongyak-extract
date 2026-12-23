@@ -115,36 +115,36 @@ src/cheongyak_extract/
 
 | 절 | 규칙 | 지금 | 할 일 | 결과 |
 | --- | --- | --- | --- | --- |
-| 이름 | 함수는 동사 + 대상 | 걸림: `scan` `render`(4곳) `run` `pages` `tally` `count` `cross` `pick` `snap` `cause` 등 | 고친다 | |
-| 이름 | 넓은 동사 금지(`run` `make` `compare` 등) | 걸림 6곳 | 고친다 | |
-| 이름 | 반환값을 받는 변수 이름 | 걸림: `got` `found` `out` | 고친다 | |
-| 이름 | 한 글자 변수·파라미터 | 걸림: 파라미터 44개, 대입 36개, 반복 변수 35개 | 고친다. comprehension 안도 포함 | |
-| 이름 | 플래그·필드 이름 | 걸림: `Doc.blanked` `sum_off` `only` `whole` `bad` | 고친다 | |
-| 이름 | 클래스·property는 명사 | 걸림: `Reread` `Checked` `Judged` `Scored` `Split` | 고친다 | |
-| 모듈 | 한 모듈 한 역할 | 걸림: `pdf_fields.py` 965줄, `truth_check.py` 568줄, `extract.py` | 나눈다 | |
-| 모듈 | `main` 있는 모듈에 남이 쓰는 함수 금지 | 걸림: `compare.py`의 `parse_pbnos` `parse_llm_new` `regex_cells` | 옮긴다 | |
-| 모듈 | 예외·공용 타입·상수는 전용 모듈 | 걸림: 예외 5개가 파일 3개에 있다 | `errors.py` `models.py` `constants.py` | |
-| 모듈 | `utils/`는 주제별 파일 | 없음(폴더가 없다) | 새로 만든다 | |
-| 모듈 | `_함수`를 다른 모듈이 import 금지 | 걸림 7건과 `_table` `_blank` `_squash` `_cell` | 고친다. 테스트도 공개 이름을 쓴다 | |
-| 모듈 | 같은 일을 하는 함수 두 개 금지 | 걸림: 칸 검사 2벌, `_table` 2벌, `_pct` 2벌 | 합친다. 아래 「합치지 않는 것」은 남긴다 | |
-| 모듈 | 폴더는 기능별, 리포트는 `reports/` | 걸림: 파일 16개가 한 폴더에 있다 | 위 구조 | |
-| 클래스 | 같은 인자 묶음은 클래스로 | 걸림: 위 표 | 고친다 | |
-| 클래스 | 상태 없고 메서드 하나면 함수 | 없음 | 새 클래스가 여기 걸리지 않게 본다 | |
-| 클래스 | 데이터 타입은 `dataclass` 하나 | 걸림: `NamedTuple` 19개, `(공고, 이유)` tuple, 판정 행 dict, 묶음 값 dict | `dataclass`로 바꾼다. JSON은 `to_dict`·`from_dict` | |
-| 클래스 | 클래스 안 순서 | 없음 | 새 클래스에 지킨다 | |
-| 순서 | 부르는 함수가 위 | 걸림: 169쌍 중 168쌍 | 고친다. 함수를 값으로 담는 dict 2개(`normalize` `regex_extract`)는 함수 아래에 둔다(Python이 import 때 읽는다) | |
-| 순서 | import → 상수 → 타입 → 함수 | 걸림: 8개 파일 | 고친다 | |
-| 함수 | 안 쓰는 파라미터 | 걸림 1곳: `measure._strip(field)` | `_field` + 이유 주석 | |
-| 함수 | 함수 안 함수 | 걸림 1곳: `render_usage`의 `n`. `fetch_notices`의 `finish`도 없앤다 | 고친다. `_labelled`의 `finder`는 바깥 변수를 잡으므로 둔다 | |
-| 예외 | 입력 오류는 직접 만든 예외 | 걸림: 정답·판정·리포트 파일 오류가 전부 `ValueError` | `ValueError`를 상속한 예외 3개로 바꾼다. 잡는 쪽 동작은 같다 | |
-| 예외 | `assert`를 입력 검증에 쓰지 않는다 | 없음 | — | |
-| 예외 | 넓게 잡지 않는다 | 걸림 2곳: PDF 열기(`pdf_text` `pipeline`) | 이번에 안 함. pymupdf 예외 종류를 좁히면 동작이 바뀔 수 있다 | |
-| python | ruff 규칙 | 이미 켜져 있다. 오류 1건 | 고친다 | |
-| python | 빈 컨테이너는 `if not` | 없음 | — | |
-| python | comprehension은 `for` 하나·조건 하나 | 걸림 5곳 | 고친다 | |
-| python | 반복문 안 `+=` 문자열 | 걸림: 4개 파일 | 리스트에 담고 `join` | |
-| python | 줄바꿈은 괄호 | 걸림 없음(프롬프트 문자열 첫 줄의 `\` 2곳은 줄바꿈이 아니라 문자열 문법이다) | — | |
-| docstring | public 함수·클래스에 Google style | 걸림: 0개 | 전부 쓴다 | |
+| 이름 | 함수는 동사 + 대상 | 걸림: `scan` `render`(4곳) `run` `pages` `tally` `count` `cross` `pick` `snap` `cause` 등 | 고친다 | 고쳤다. 남은 것 0 |
+| 이름 | 넓은 동사 금지(`run` `make` `compare` 등) | 걸림 6곳 | 고친다 | 고쳤다. 남은 것 0 (`main`은 예외) |
+| 이름 | 반환값을 받는 변수 이름 | 걸림: `got` `found` `out` | 고친다 | 고쳤다. 남은 것 0 |
+| 이름 | 한 글자 변수·파라미터 | 걸림: 파라미터 44개, 대입 36개, 반복 변수 35개 | 고친다. comprehension 안도 포함 | 고쳤다. 남은 것 0 |
+| 이름 | 플래그·필드 이름 | 걸림: `Doc.blanked` `sum_off` `only` `whole` `bad` | 고친다 | 고쳤다. `is_`·`has_`로 시작하거나 무엇인지 말하는 명사다 |
+| 이름 | 클래스·property는 명사 | 걸림: `Reread` `Checked` `Judged` `Scored` `Split` | 고친다 | 고쳤다 (`RereadCell` `TruthCheckResult` `JudgeResult` `RegexCell` `NoticeSplit`) |
+| 모듈 | 한 모듈 한 역할 | 걸림: `pdf_fields.py` 965줄, `truth_check.py` 568줄, `extract.py` | 나눈다 | 나눴다. 가장 긴 파일이 965줄에서 388줄이 됐다(`__main__.py`. docstring이 늘어난 값) |
+| 모듈 | `main` 있는 모듈에 남이 쓰는 함수 금지 | 걸림: `compare.py`의 `parse_pbnos` `parse_llm_new` `regex_cells` | 옮긴다 | 옮겼다. 두 `main` 모듈에서 다른 모듈이 import하는 것 0 |
+| 모듈 | 예외·공용 타입·상수는 전용 모듈 | 걸림: 예외 5개가 파일 3개에 있다 | `errors.py` `models.py` `constants.py` | `errors.py` `models.py` `constants.py`로 모았다. 한 폴더만 쓰는 타입은 그 폴더에 둔다 |
+| 모듈 | `utils/`는 주제별 파일 | 없음(폴더가 없다) | 새로 만든다 | 만들었다 (`text.py` `markdown.py` `files.py`) |
+| 모듈 | `_함수`를 다른 모듈이 import 금지 | 걸림 7건과 `_table` `_blank` `_squash` `_cell` | 고친다. 테스트도 공개 이름을 쓴다 | 0건 (src·tests) |
+| 모듈 | 같은 일을 하는 함수 두 개 금지 | 걸림: 칸 검사 2벌, `_table` 2벌, `_pct` 2벌 | 합친다. 아래 「합치지 않는 것」은 남긴다 | 합쳤다. 정답 칸 검사는 `quoted_value.py` 하나다 |
+| 모듈 | 폴더는 기능별, 리포트는 `reports/` | 걸림: 파일 16개가 한 폴더에 있다 | 위 구조 | 위 구조대로 폴더 5개 |
+| 클래스 | 같은 인자 묶음은 클래스로 | 걸림: 위 표 | 고친다 | 클래스 17개로 묶었다(데이터 타입 제외). 위 표의 함수가 메서드가 됐다 |
+| 클래스 | 상태 없고 메서드 하나면 함수 | 없음 | 새 클래스가 여기 걸리지 않게 본다 | 걸린 것 0 |
+| 클래스 | 데이터 타입은 `dataclass` 하나 | 걸림: `NamedTuple` 19개, `(공고, 이유)` tuple, 판정 행 dict, 묶음 값 dict | `dataclass`로 바꾼다. JSON은 `to_dict`·`from_dict` | 고쳤다. `NamedTuple` 0개. JSON은 `dataclasses.asdict`와 생성자로 쓰고 읽는다 |
+| 클래스 | 클래스 안 순서 | 없음 | 새 클래스에 지킨다 | 걸린 것 0 |
+| 순서 | 부르는 함수가 위 | 걸림: 169쌍 중 168쌍 | 고친다. 함수를 값으로 담는 dict 2개(`normalize` `regex_extract`)는 함수 아래에 둔다(Python이 import 때 읽는다) | 고쳤다. 남은 것 0. `main`은 규칙대로 맨 아래, dict 2개는 함수 아래 |
+| 순서 | import → 상수 → 타입 → 함수 | 걸림: 8개 파일 | 고친다 | 고쳤다. 단 `labels` `label_report` `resident_bound`(리포트) 3곳은 부르는 함수가 클래스 위에 있다. 「부르는 함수가 위」를 따랐다 |
+| 함수 | 안 쓰는 파라미터 | 걸림 1곳: `measure._strip(field)` | `_field` + 이유 주석 | 고쳤다. 남은 것 0 |
+| 함수 | 함수 안 함수 | 걸림 1곳: `render_usage`의 `n`. `fetch_notices`의 `finish`도 없앤다 | 고친다. `_labelled`의 `finder`는 바깥 변수를 잡으므로 둔다 | `find_labelled_value` 1곳은 바깥 변수를 잡으므로 둔다 |
+| 예외 | 입력 오류는 직접 만든 예외 | 걸림: 정답·판정·리포트 파일 오류가 전부 `ValueError` | `ValueError`를 상속한 예외 3개로 바꾼다. 잡는 쪽 동작은 같다 | 고쳤다 (`LabelFileError` `JudgeFileError` `ReportFormatError`) |
+| 예외 | `assert`를 입력 검증에 쓰지 않는다 | 없음 | — | 걸린 것 0 |
+| 예외 | 넓게 잡지 않는다 | 걸림 2곳: PDF 열기(`pdf_text` `pipeline`) | 이번에 안 함. pymupdf 예외 종류를 좁히면 동작이 바뀔 수 있다 | 이번에 안 함. 2곳 그대로 |
+| python | ruff 규칙 | 이미 켜져 있다. 오류 1건 | 고친다 | 오류 0 |
+| python | 빈 컨테이너는 `if not` | 없음 | — | 걸린 것 0 |
+| python | comprehension은 `for` 하나·조건 하나 | 걸림 5곳 | 고친다 | 고쳤다. 남은 것 0 |
+| python | 반복문 안 `+=` 문자열 | 걸림: 4개 파일 | 리스트에 담고 `join` | 고쳤다. 남은 것 0 |
+| python | 줄바꿈은 괄호 | 걸림 없음(프롬프트 문자열 첫 줄의 `\` 2곳은 줄바꿈이 아니라 문자열 문법이다) | — | 걸린 것 0 |
+| docstring | public 함수·클래스에 Google style | 걸림: 0개 | 전부 쓴다 | 전부 썼다. 빠진 것 0 |
 
 합치지 않는 것: `raw_check`의 표와 `compare`의 칸 글자 바꾸기. 줄바꿈·`|`를 다르게 다뤄서 합치면 리포트 글자가 달라질 수 있다.
 이름만 서로 다르게 짓는다.

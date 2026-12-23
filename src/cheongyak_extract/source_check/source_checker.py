@@ -88,7 +88,8 @@ class SourceChecker:
         sources = self._read_sources()
         regex_result = judge_regex_cells(self.pbnos, self.raw_dir)
         if regex_result.skipped:  # 건너뛴 공고의 칸이 말없이 빠지면 합계가 실제보다 작게 나온다
-            raise ValueError(f"정규식이 건너뛴 공고가 있다: {regex_result.skipped}")
+            skipped = [(notice.pbno, notice.reason) for notice in regex_result.skipped]
+            raise ValueError(f"정규식이 건너뛴 공고가 있다: {skipped}")
         regex_values = {
             (cell.pbno, cell.field): cell.value
             for cell in regex_result.cells
@@ -141,8 +142,9 @@ class SourceChecker:
         }
         cells = match_pdf_labels(labels, truths, pages_by_pbno, cell_count=self.cell_count)
         extract_new_markdown = self.extract_new_path.read_text(encoding="utf-8")
+        wrong_cells = parse_extract_new_report(extract_new_markdown).wrong_cells
         llm_values = parse_wrong_cell_values(extract_new_markdown)
-        if set(llm_values) != parse_extract_new_report(extract_new_markdown).wrong_cells:
+        if set(llm_values) != wrong_cells:
             raise ReportFormatError(
                 "틀리게 채운 칸 표를 두 방식으로 읽은 결과가 다르다"
                 "(행이 빠졌거나 표 서식이 바뀌었다)"
