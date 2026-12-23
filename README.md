@@ -21,7 +21,12 @@ PR이 그 기준을 맞췄는지는 내가 판정했다. 2026-10-25부터 쌓았
 
 전체 기록: [docs/decisions.md](docs/decisions.md)
 
-## 실행
+## 사용 방법
+
+```bash
+uv sync           # 설치. Python 3.11 이상
+uv run pytest     # 테스트. 네트워크와 API 키 없이 돈다
+```
 
 ```bash
 export OPENAI_API_KEY=...   # 모델은 gpt-5.4-mini, OPENAI_EXTRACT_MODEL로 바꾼다
@@ -72,7 +77,7 @@ uv run python -m cheongyak_extract.compare    # reports/regex-vs-llm.md를 다�
 ```
 
 `--extractor`는 `llm`(기본)이나 `regex`다. 정규식은 필드 8개마다 라벨 뒤의 값을 줍는 단순한 패턴이다
-([src/cheongyak_extract/regex_extract.py](src/cheongyak_extract/regex_extract.py)). 공고별 예외는 없다. 시행사·시공사만 상호 줄을 칸으로 나눠 읽는다.
+([src/cheongyak_extract/extract/regex_extract.py](src/cheongyak_extract/extract/regex_extract.py)). 공고별 예외는 없다. 시행사·시공사만 상호 줄을 칸으로 나눠 읽는다.
 
 | 방식 | 쪽 텍스트 |
 | --- | --- |
@@ -135,13 +140,22 @@ uv run python -m cheongyak_extract eval-pdf --set test --out reports/pdf-residen
 ## 흐름
 
 ```
-fetch (목록 → 상세 HTML → 공고문 PDF)  →  data/raw/<pbno>/{detail.html, notice.pdf}
-pdf_text (쪽마다 텍스트, T0·T1)         →  list[str]
+collect (목록 → 상세 HTML → 공고문 PDF)      →  data/raw/<pbno>/{detail.html, notice.pdf}
+pdf_text (쪽마다 텍스트, T0·T1)              →  list[str]
 extract (LLM 한 번 → 8필드 JSON → 근거 확인)  →  {field: Extraction(value, evidence, page)}
-regex_extract (라벨 뒤 값 줍기, --extractor regex)  →  같은 꼴. LLM 대신 쓴다
-truth (상세 HTML 표 → 정답 필드)        →  {field: str | None}
-normalize + report (필드별 지표 표)     →  stdout + reports/*.md
+  regex_extract (라벨 뒤 값 줍기, --extractor regex)  →  같은 꼴. LLM 대신 쓴다
+evaluate (상세 HTML 표를 정답으로 비교)       →  stdout + reports/*.md
 ```
+
+`src/cheongyak_extract/`는 위 단계마다 폴더가 하나다. 리포트 글을 만드는 코드는 그 단계의 `reports/`에 있다.
+
+| 폴더 | 하는 일 | 중심 코드 |
+| --- | --- | --- |
+| `collect/` | 청약홈에서 공고를 받고, 받아 둔 파일을 확인한다 | `NoticeFetcher` |
+| `extract/` | PDF 텍스트에서 필드 8개를 뽑고 근거가 없는 값을 비운다 | `FieldExtractor` · `LlmAsk` |
+| `evaluate/` | 상세 HTML 값을 정답으로 삼아 필드별 점수를 낸다 | `EvalPipeline` |
+| `pdf_only/` | PDF에만 적힌 필드 3개를 뽑고 수동 정답으로 잰다 | `ResidentBlockFinder` · `PdfFieldEvaluator` |
+| `source_check/` | HTML 값과 PDF 값을 대조하고 jw 판정을 모은다 | `SourceChecker` · `JudgeFile` |
 
 ## 현재 상태
 
@@ -160,7 +174,7 @@ normalize + report (필드별 지표 표)     →  stdout + reports/*.md
   같지 않은 2칸은 다른 값 2(입주예정월 1, 시공사 1)다. 주소의 쉼표·괄호만 달랐던 3칸은 #183에서 같은 칸이 됐다(그전 155칸). PDF 값은 구현 루프가 PDF를 읽고 적었다.
   [reports/truth-check.md](reports/truth-check.md), [labels/pdf-values-20.json](labels/pdf-values-20.json)
 - PDF에만 있는 필드 3개(#152, 거주지를 PDF 안 같은 곳에서 읽는 재시작, #179에서 묶음 찾기를 고침): 거주지를 따로 묻고, 코드가 규칙 1(일반공급 ①지역 묶음)·2(지역우선 공급기준 표)·3(해당지역 우선 문장) 순서로 묶음을 찾아 그 묶음만 LLM에 준다.
-  PDF 텍스트가 있는 149건 중 묶음을 찾는 공고가 125건에서 149건(전부)으로 늘었다(규칙 1 137 · 규칙 2 9 · 규칙 3 3). 세 규칙 모두 못 찾아 PDF 전체를 넘기는 공고는 24건에서 0건이 됐다. 마지막 1건이던 2026000184는 텍스트가 뒤섞인 것이 아니라 71쪽 전부가 90도 회전돼 있어 글자 순서가 어긋난 것이었고, `pdf_text.pages`가 쪽 회전을 풀고 뽑게 하자 21쪽에서 규칙 1 묶음을 찾는다.
+  PDF 텍스트가 있는 149건 중 묶음을 찾는 공고가 125건에서 149건(전부)으로 늘었다(규칙 1 137 · 규칙 2 9 · 규칙 3 3). 세 규칙 모두 못 찾아 PDF 전체를 넘기는 공고는 24건에서 0건이 됐다. 마지막 1건이던 2026000184는 텍스트가 뒤섞인 것이 아니라 71쪽 전부가 90도 회전돼 있어 글자 순서가 어긋난 것이었고, `pdf_text.read_pages`가 쪽 회전을 풀고 뽑게 하자 21쪽에서 규칙 1 묶음을 찾는다.
   새로 뽑은 재는 30건의 거주지 30칸에서 맞음 30(100.0%)·비움 0·다른 값으로 채움 0이다. 읽은 곳별로 `묶음(규칙 1)` 29칸과 `묶음(규칙 2)` 1칸이 모두 맞다.
   기존 50건(다듬는 공고)에서는 거주지 값 있는 50칸(2026000184가 값 있는 칸이 됐다) 중 50칸이 맞고, 전매제한 48/48, 신혼부부 소득 기준 43/47이다. 거주지 정답 80칸 중 정답 검사에 걸린 칸은 1이다(2026000116: 정답 근거 줄은 규칙 3 문장이고 코드는 같은 쪽의 규칙 1 묶음을 골랐다).
   #179에서는 거주지 설명을 묶음 규칙마다 따로 쓰고, 다듬는 50건 결과가 기준 안이라 더 고치지 않았다. 반려 뒤에는 묶음 끝 판정이 줄 중간의 `■`에서도 묶음을 끝내게 바꿔 2026000293 묶음이 76줄에서 26줄이 됐고, 입력이 바뀐 재는 30건을 한 번 더 쟀다(30/30). 정답은 jw가 아니라 구현 루프가 PDF를 읽고 적었다(2026000184 세 칸은 반려 뒤 회전을 푼 텍스트에서 적었다).
