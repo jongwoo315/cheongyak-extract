@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from cheongyak_extract.extract import FIELDS
-from cheongyak_extract.truth import parse_truth
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.evaluate.truth import parse_truth
 
 DETAIL = (Path(__file__).parent / "fixtures" / "detail.html").read_text(encoding="utf-8")
 

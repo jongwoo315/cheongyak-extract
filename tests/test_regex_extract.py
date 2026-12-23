@@ -1,5 +1,6 @@
-from cheongyak_extract.extract import EMPTY, FIELDS
-from cheongyak_extract.regex_extract import regex_extract
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.extract.regex_extract import regex_extract
+from cheongyak_extract.models import EMPTY_EXTRACTION
 
 PAGE1 = """\
 GTX운정중앙역 시티프라디움 4단지 입주자모집공고
@@ -26,11 +27,11 @@ PAGE2 = f"""\
 def test_every_field_is_a_key_even_when_nothing_is_found():
     got = regex_extract(["아무 라벨도 없는 쪽"])
     assert tuple(got) == FIELDS
-    assert all(v == EMPTY for v in got.values())
+    assert all(v == EMPTY_EXTRACTION for v in got.values())
 
 
 def test_empty_pages_give_all_empty():
-    assert all(v == EMPTY for v in regex_extract([]).values())
+    assert all(v == EMPTY_EXTRACTION for v in regex_extract([]).values())
 
 
 def test_each_field_gets_value_evidence_and_page_of_the_matching_line():
@@ -106,23 +107,23 @@ def test_first_hit_wins_and_page_follows_it():
 def test_labels_without_value_stay_empty():
     page = "■ 공급위치  :\n당첨자발표일은 추후 공지합니다\n입주예정월 미정\n"
     got = regex_extract([page])
-    assert got["공급위치"] == EMPTY
-    assert got["당첨자 발표일"] == EMPTY
-    assert got["입주예정월"] == EMPTY
+    assert got["공급위치"] == EMPTY_EXTRACTION
+    assert got["당첨자 발표일"] == EMPTY_EXTRACTION
+    assert got["입주예정월"] == EMPTY_EXTRACTION
 
 
 def test_company_row_needs_a_business_owner_header_above():
     page = "  상호         ㈜가나다          ㈜라마바\n"
     got = regex_extract([page])
-    assert got["시행사"] == EMPTY
-    assert got["시공사"] == EMPTY
+    assert got["시행사"] == EMPTY_EXTRACTION
+    assert got["시공사"] == EMPTY_EXTRACTION
 
 
 def test_company_row_supervision_table_is_not_taken_as_business_owner():
     page = "  구 분     건축감리     전기감리\n  회사명     ㈜가나다     ㈜라마바\n"
     got = regex_extract([page])
-    assert got["시행사"] == EMPTY
-    assert got["시공사"] == EMPTY
+    assert got["시행사"] == EMPTY_EXTRACTION
+    assert got["시공사"] == EMPTY_EXTRACTION
 
 
 def test_company_with_pdf_artifact_for_the_corporation_mark_is_restored():
@@ -137,7 +138,7 @@ def test_business_owner_label_line_is_the_fallback_when_there_is_no_company_row(
     page = "  사업주체              서울주택도시개발공사\n"
     got = regex_extract([page])
     assert got["시행사"].value == "서울주택도시개발공사"
-    assert got["시공사"] == EMPTY
+    assert got["시공사"] == EMPTY_EXTRACTION
 
 
 def test_company_row_wins_over_an_earlier_business_owner_label_line():
@@ -149,4 +150,4 @@ def test_single_company_cell_gives_only_the_business_owner():
     page = "  구분    사업주체\n  상호      ㈜반도건설\n"
     got = regex_extract([page])
     assert got["시행사"].value == "㈜반도건설"
-    assert got["시공사"] == EMPTY
+    assert got["시공사"] == EMPTY_EXTRACTION

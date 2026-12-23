@@ -2,14 +2,14 @@
  "schema_version": 2,
  "diagram_type": "workflow",
  "meta": {
-  "title": "cheongyak-extract 전체 흐름 — #184 PR #15",
+  "title": "cheongyak-extract 전체 흐름 — #259 리팩토링",
   "locale": "ko",
   "quality_profile": "showcase",
-  "output": "workflow-184-full.html",
+  "output": "workflow-259-full.html",
   "repository": {
    "url": "https://github.com/jongwoo315/cheongyak-extract",
    "provider": "github",
-   "revision": "1ae6fe8c892fda3cf8f2e57242f7b86e533f92e5"
+   "revision": "dd0ec0b9b8297d0181f6c54e8a05fc3abadcaa1b"
   }
  },
  "lanes": [
@@ -40,6 +40,10 @@
   {
    "id": "measure",
    "label": "149건 거주지 묶음 비교 (snapshot-resident-bound)"
+  },
+  {
+   "id": "refactor",
+   "label": "#259 변경 전후 비교 (한 번만)"
   }
  ],
  "mainPath": [
@@ -63,8 +67,8 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/fetch.py",
-     "line": 148,
+     "path": "src/cheongyak_extract/collect/notice_fetcher.py",
+     "line": 77,
      "label": "fetch_notices"
     }
    ]
@@ -80,8 +84,8 @@
    "sources": [
     {
      "path": "src/cheongyak_extract/pdf_text.py",
-     "line": 12,
-     "label": "remove_rotation"
+     "line": 8,
+     "label": "read_pages"
     }
    ]
   },
@@ -95,8 +99,8 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/extract.py",
-     "line": 277,
+     "path": "src/cheongyak_extract/extract/field_extractor.py",
+     "line": 54,
      "label": "extract"
     }
    ]
@@ -111,14 +115,14 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/truth.py",
-     "line": 19,
+     "path": "src/cheongyak_extract/evaluate/truth.py",
+     "line": 24,
      "label": "parse_truth"
     },
     {
-     "path": "src/cheongyak_extract/report.py",
-     "line": 87,
-     "label": "metrics"
+     "path": "src/cheongyak_extract/evaluate/reports/eval_report.py",
+     "line": 26,
+     "label": "EvalReport"
     }
    ]
   },
@@ -151,9 +155,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 482,
-     "label": "check_labels"
+     "path": "src/cheongyak_extract/pdf_only/labels.py",
+     "line": 154,
+     "label": "LabelChecker"
     }
    ]
   },
@@ -167,14 +171,14 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 564,
-     "label": "_load"
+     "path": "src/cheongyak_extract/pdf_only/labels.py",
+     "line": 118,
+     "label": "load_label_file"
     },
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 402,
-     "label": "pick_resident"
+     "path": "src/cheongyak_extract/pdf_only/samples.py",
+     "line": 64,
+     "label": "pick_resident_notices"
     }
    ]
   },
@@ -184,25 +188,25 @@
    "col": 2,
    "type": "backend",
    "label": "거주지 묶음 찾기",
-   "sublabel": "[바뀜] 규칙 1 줄 상한 · 규칙 3 절 한정",
-   "tag": "조건 바뀜",
+   "sublabel": "규칙 1 줄 상한 · 규칙 3 절 한정",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 347,
-     "label": "resident_block"
+     "path": "src/cheongyak_extract/pdf_only/resident_block.py",
+     "line": 88,
+     "label": "find"
     },
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 268,
-     "end_line": 291,
-     "label": "_block_rule_1 (5줄 상한)"
+     "path": "src/cheongyak_extract/pdf_only/resident_block.py",
+     "line": 145,
+     "end_line": 159,
+     "label": "_cut_area_block (5줄 상한)"
     },
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 318,
-     "end_line": 344,
-     "label": "general_title · _block_rule_3"
+     "path": "src/cheongyak_extract/pdf_only/resident_block.py",
+     "line": 176,
+     "end_line": 191,
+     "label": "규칙 3 문장 찾기"
     }
    ]
   },
@@ -216,9 +220,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 885,
-     "end_line": 888,
+     "path": "src/cheongyak_extract/pdf_only/evaluator.py",
+     "line": 143,
+     "end_line": 151,
      "label": "묶음만 준다"
     }
    ]
@@ -233,9 +237,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 889,
-     "end_line": 891,
+     "path": "src/cheongyak_extract/pdf_only/evaluator.py",
+     "line": 143,
+     "end_line": 151,
      "label": "PDF 전체를 준다"
     }
    ]
@@ -250,9 +254,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 893,
-     "end_line": 897,
+     "path": "src/cheongyak_extract/pdf_only/evaluator.py",
+     "line": 130,
+     "end_line": 141,
      "label": "두 필드 호출"
     }
    ]
@@ -267,14 +271,14 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 555,
-     "label": "cell_state"
+     "path": "src/cheongyak_extract/pdf_only/scores.py",
+     "line": 63,
+     "label": "judge_pdf_cell"
     },
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 178,
-     "label": "normal_form"
+     "path": "src/cheongyak_extract/pdf_only/values.py",
+     "line": 20,
+     "label": "normalize_pdf_value"
     }
    ]
   },
@@ -288,9 +292,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/pdf_fields.py",
-     "line": 779,
-     "label": "render_eval"
+     "path": "src/cheongyak_extract/pdf_only/reports/score_report.py",
+     "line": 23,
+     "label": "ScoreReport"
     },
     {
      "path": "reports/pdf-resident-test.md",
@@ -323,9 +327,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/truth_check.py",
-     "line": 260,
-     "label": "dropped_judge"
+     "path": "src/cheongyak_extract/source_check/judge_file.py",
+     "line": 72,
+     "label": "JudgeFile"
     },
     {
      "path": "labels/source-judge.json"
@@ -342,9 +346,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/normalize.py",
-     "line": 59,
-     "label": "_address"
+     "path": "src/cheongyak_extract/evaluate/normalize.py",
+     "line": 94,
+     "label": "_normalize_address"
     }
    ]
   },
@@ -358,9 +362,9 @@
    "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/truth_check.py",
-     "line": 413,
-     "label": "run_check"
+     "path": "src/cheongyak_extract/source_check/source_checker.py",
+     "line": 76,
+     "label": "check_truth"
     }
    ]
   },
@@ -370,22 +374,22 @@
    "col": 2,
    "type": "backend",
    "label": "149건 묶음 다시 고르기",
-   "sublabel": "[새로] 규칙·쪽·글자 수·줄 수·본문",
-   "tag": "새로 생김",
+   "sublabel": "규칙·쪽·글자 수·줄 수·본문",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/resident_bound.py",
-     "line": 18,
-     "label": "snap"
+     "path": "src/cheongyak_extract/pdf_only/reports/resident_bound.py",
+     "line": 119,
+     "label": "measure_blocks"
     },
     {
-     "path": "src/cheongyak_extract/resident_bound.py",
-     "line": 37,
-     "label": "snapshot"
+     "path": "src/cheongyak_extract/pdf_only/reports/resident_bound.py",
+     "line": 80,
+     "label": "write_snapshots"
     },
     {
      "path": "src/cheongyak_extract/__main__.py",
-     "line": 114,
+     "line": 337,
      "label": "snapshot-resident-bound"
     }
    ]
@@ -396,13 +400,13 @@
    "col": 3,
    "type": "database",
    "label": "고치기 전 값과 비교",
-   "sublabel": "[새로] 바뀐 공고 4건 · PDF 전체 0/149",
-   "tag": "새로 생김",
+   "sublabel": "바뀐 공고 4건 · PDF 전체 0/149",
+   "tag": "그대로",
    "sources": [
     {
-     "path": "src/cheongyak_extract/resident_bound.py",
-     "line": 78,
-     "label": "compare"
+     "path": "src/cheongyak_extract/pdf_only/reports/resident_bound.py",
+     "line": 140,
+     "label": "BoundComparison"
     },
     {
      "path": "reports/resident-bound-before.json",
@@ -411,6 +415,36 @@
     {
      "path": "reports/resident-bound.md",
      "label": "비교 리포트"
+    }
+   ]
+  },
+  {
+   "id": "newrun",
+   "lane": "refactor",
+   "col": 2,
+   "type": "backend",
+   "label": "새 코드로 명령 실행",
+   "sublabel": "[새로] 명령 23개 + 가짜 LLM 응답",
+   "tag": "새로 생김",
+   "sources": [
+    {
+     "path": "docs/plans/259-1223-plan-code-style.md",
+     "label": "통과 기준 1·2"
+    }
+   ]
+  },
+  {
+   "id": "same",
+   "lane": "refactor",
+   "col": 3,
+   "type": "database",
+   "label": "옛 코드의 출력과 비교",
+   "sublabel": "[새로] 글자까지 같은가",
+   "tag": "새로 생김",
+   "sources": [
+    {
+     "path": "docs/plans/259-1223-plan-code-style.md",
+     "label": "실패 징후 2"
     }
    ]
   }
@@ -541,6 +575,11 @@
    "id": "e-snap-compare",
    "from": "snap",
    "to": "compare"
+  },
+  {
+   "id": "e-new-same",
+   "from": "newrun",
+   "to": "same"
   }
  ],
  "cards": [
@@ -548,7 +587,7 @@
    "dot": "cyan",
    "title": "읽는 법",
    "items": [
-    "[새로]·[바뀜]은 PR #14 머지(a51fe89) 대비 이번 PR이 바꾼 단계다. 나머지 단계는 그대로다",
+    "[새로]는 PR #15 머지(06d6a18) 대비 이번 PR에서 한 번 돌린 비교다. 다른 단계는 하는 일이 그대로이고 코드가 있는 파일만 바뀌었다",
     "거주지 묶음은 규칙 1(일반공급 ①지역 묶음) → 규칙 2(지역우선 공급기준 표) → 규칙 3(해당지역 우선 문장) 순서로 처음 찾은 것을 쓴다",
     "규칙 1 줄 상한은 ①지역 줄부터 글이 든 줄 5개까지 자르는 것이고, 규칙 3 절 한정은 문서에서 처음 나온 일반공급 절 제목 줄(목차 줄 제외) 아래에서만 문장을 찾는 것이다",
     "전매제한·신혼부부 소득 기준은 지금처럼 PDF 전체로 묻는다"

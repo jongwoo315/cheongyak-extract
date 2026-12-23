@@ -1,10 +1,16 @@
+from dataclasses import replace
+
 import pytest
 
 from cheongyak_extract import __main__ as cli
-from cheongyak_extract.fetch import FetchResult
-from cheongyak_extract.pipeline import Result
-from cheongyak_extract.report import FieldMetrics
-from cheongyak_extract.truth_check import Checked
+from cheongyak_extract.collect.notice_fetcher import FetchResult, NoticeFetcher
+from cheongyak_extract.evaluate.metrics import FieldMetrics
+from cheongyak_extract.evaluate.pipeline import EvalPipeline, EvalResult
+from cheongyak_extract.models import SkippedNotice
+from cheongyak_extract.pdf_only.evaluator import PdfFieldEvaluator
+from cheongyak_extract.source_check.judge_file import JudgeRow
+from cheongyak_extract.source_check.source_checker import SourceChecker
+from cheongyak_extract.source_check.truth_cells import TruthCheckResult
 
 ASK = object()
 
@@ -17,41 +23,41 @@ def fake_llm(monkeypatch):
         made.append((model, str(cache_dir)))
         return ASK
 
-    monkeypatch.setattr(cli, "make_ask", make)
-    monkeypatch.setattr(cli, "model_from_env", lambda: "m-env")
+    monkeypatch.setattr(cli, "LlmAsk", make)
+    monkeypatch.setattr(cli, "read_model_name", lambda: "m-env")
     return made
 
 
 def fake_run(with_truth: int, processed: int = 3):
     row = FieldMetrics("f", with_truth, 0.0, 1.0, 0, 0, None)
-    return lambda *a, **k: Result([row], processed, [])
+    return lambda *a, **k: EvalResult([row], processed, [])
 
 
 def test_exit_0_when_all_processed_and_every_field_has_truth(monkeypatch):
-    monkeypatch.setattr(cli, "run", fake_run(3))
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", fake_run(3))
     assert cli.main(["run", "--n", "3"]) == 0
 
 
 def test_exit_1_when_fewer_announcements_processed(monkeypatch):
-    monkeypatch.setattr(cli, "run", fake_run(3, processed=2))
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", fake_run(3, processed=2))
     assert cli.main(["run", "--n", "3"]) == 1
 
 
 def test_exit_1_when_a_field_has_no_truth(monkeypatch):
-    monkeypatch.setattr(cli, "run", fake_run(0))
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", fake_run(0))
     assert cli.main(["run", "--n", "3"]) == 1
 
 
 def test_run_passes_n_default_paths_and_llm_ask(monkeypatch, fake_llm):
     calls = []
 
-    def spy(*args, **kwargs):
-        calls.append(args)
-        return Result([FieldMetrics("f", 3, 0.0, 1.0, 0, 0, None)], 5, [])
+    def spy(pipeline, count, client):
+        calls.append((count, pipeline.raw_dir, pipeline.report_path, pipeline.ask))
+        return EvalResult([FieldMetrics("f", 3, 0.0, 1.0, 0, 0, None)], 5, [])
 
-    monkeypatch.setattr(cli, "run", spy)
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", spy)
     assert cli.main(["run", "--n", "5"]) == 0
-    n, _client, raw_dir, report_path, ask = calls[0]
+    n, raw_dir, report_path, ask = calls[0]
     assert (n, str(raw_dir), str(report_path), ask) == (5, "data/raw", "reports/run.md", ASK)
     assert fake_llm == [("m-env", "data/llm")]
 
@@ -59,15 +65,16 @@ def test_run_passes_n_default_paths_and_llm_ask(monkeypatch, fake_llm):
 def test_eval_reads_only_the_given_notices_offline(monkeypatch):
     calls = []
 
-    def spy(pbnos, raw_dir, ask, report_path, sort=True, modes=("T0",)):
-        calls.append((pbnos, str(raw_dir), ask, str(report_path), sort, modes))
-        return Result([], len(pbnos), [])
+    def spy(pipeline, pbnos, sort=True, modes=("T0",)):
+        paths = (str(pipeline.raw_dir), pipeline.ask, str(pipeline.report_path))
+        calls.append((pbnos, *paths, sort, modes))
+        return EvalResult([], len(pbnos), [])
 
     def no_network():
         raise AssertionError("eval은 청약홈에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "evaluate", spy)
-    monkeypatch.setattr(cli, "make_client", no_network)
+    monkeypatch.setattr(EvalPipeline, "evaluate_saved_notices", spy)
+    monkeypatch.setattr(cli, "open_client", no_network)
     args = ["eval", "--pbno", "2026000518", "2026000530", "--out", "reports/x.md"]
     assert cli.main(args) == 0
     assert calls == [(["2026000518", "2026000530"], "data/raw", ASK, "reports/x.md", True, ("T0",))]
@@ -78,7 +85,9 @@ def test_eval_reads_only_the_given_notices_offline(monkeypatch):
 def test_eval_text_option_picks_the_text_modes(monkeypatch):
     calls = []
     monkeypatch.setattr(
-        cli, "evaluate", lambda *a, **k: calls.append(k.get("modes")) or Result([], 1, [])
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda *a, **k: calls.append(k.get("modes")) or EvalResult([], 1, []),
     )
     args = ["eval", "--pbno", "A", "--out", "x.md"]
     cli.main([*args, "--text", "T0", "T1"])
@@ -90,24 +99,38 @@ def test_eval_text_option_picks_the_text_modes(monkeypatch):
 
 def test_eval_exit_code_counts_one_result_per_notice_and_text_mode(monkeypatch):
     args = ["eval", "--pbno", "A", "--out", "x.md", "--text", "T0", "T1"]
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 2, []))
+    monkeypatch.setattr(
+        EvalPipeline, "evaluate_saved_notices", lambda *a, **k: EvalResult([], 2, [])
+    )
     assert cli.main(args) == 0
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 1, [("A", "T1: 건너뜀")]))
+    monkeypatch.setattr(
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda *a, **k: EvalResult([], 1, [SkippedNotice("A", "T1: 건너뜀")]),
+    )
     assert cli.main(args) == 1
     # 같은 방식을 두 번 주면 한 번으로 센다
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 1, []))
+    monkeypatch.setattr(
+        EvalPipeline, "evaluate_saved_notices", lambda *a, **k: EvalResult([], 1, [])
+    )
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md", "--text", "T0", "T0"]) == 0
 
 
 def test_eval_exits_1_when_some_notice_was_skipped(monkeypatch):
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 1, [("B", "notice.pdf 없음")]))
+    monkeypatch.setattr(
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda *a, **k: EvalResult([], 1, [SkippedNotice("B", "notice.pdf 없음")]),
+    )
     assert cli.main(["eval", "--pbno", "A", "B", "--out", "x.md"]) == 1
 
 
 def test_eval_extractor_defaults_to_llm(monkeypatch, fake_llm):
     calls = []
     monkeypatch.setattr(
-        cli, "evaluate", lambda pbnos, raw, ask, *a, **k: calls.append(ask) or Result([], 1, [])
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda pipeline, *a, **k: calls.append(pipeline.ask) or EvalResult([], 1, []),
     )
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md"]) == 0
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md", "--extractor", "llm"]) == 0
@@ -119,12 +142,14 @@ def test_eval_regex_makes_no_llm_client_and_needs_no_api_key(monkeypatch, fake_l
     calls = []
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(
-        cli, "evaluate", lambda pbnos, raw, ask, *a, **k: calls.append(ask) or Result([], 1, [])
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda pipeline, *a, **k: calls.append(pipeline.ask) or EvalResult([], 1, []),
     )
-    monkeypatch.setattr(cli, "model_from_env", lambda: pytest.fail("모델을 읽지 않는다"))
+    monkeypatch.setattr(cli, "read_model_name", lambda: pytest.fail("모델을 읽지 않는다"))
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md", "--extractor", "regex"]) == 0
     assert calls == [None]  # ask가 없으면 evaluate가 정규식으로 뽑는다
-    assert fake_llm == []  # make_ask를 부르지 않는다
+    assert fake_llm == []  # LlmAsk를 부르지 않는다
 
 
 def test_eval_rejects_unknown_extractor():
@@ -141,15 +166,19 @@ def test_eval_requires_pbno_and_out():
 def test_fetch_passes_page_n_and_raw_dir_and_prints_the_fetched_numbers(monkeypatch, capsys):
     calls = []
 
-    def spy(client, raw_dir, start_page, n):
-        calls.append((str(raw_dir), start_page, n))
-        return FetchResult(["2026000508", "2026000507"], [], None)
+    class Spy:
+        def __init__(self, client, raw_dir):
+            self.raw_dir = raw_dir
+
+        def fetch_notices(self, start_page, count):
+            calls.append((str(self.raw_dir), start_page, count))
+            return FetchResult(["2026000508", "2026000507"], [], None)
 
     def no_llm(*a):
         raise AssertionError("fetch는 LLM을 만들지 않는다")
 
-    monkeypatch.setattr(cli, "fetch_notices", spy)
-    monkeypatch.setattr(cli, "make_ask", no_llm)
+    monkeypatch.setattr(cli, "NoticeFetcher", Spy)
+    monkeypatch.setattr(cli, "LlmAsk", no_llm)
     assert cli.main(["fetch", "--start-page", "2", "--n", "20"]) == 0
     assert calls == [("data/raw", 2, 20)]
     assert "2026000508 2026000507" in capsys.readouterr().out
@@ -157,7 +186,7 @@ def test_fetch_passes_page_n_and_raw_dir_and_prints_the_fetched_numbers(monkeypa
 
 def test_fetch_prints_what_it_got_and_exits_1_when_it_stopped_early(monkeypatch, capsys):
     result = FetchResult(["2026000508"], [], "429 3번 연속")
-    monkeypatch.setattr(cli, "fetch_notices", lambda *a: result)
+    monkeypatch.setattr(NoticeFetcher, "fetch_notices", lambda *a: result)
     assert cli.main(["fetch", "--start-page", "2", "--n", "20"]) == 1
     out = capsys.readouterr().out
     assert "2026000508" in out and "429 3번 연속" in out
@@ -165,32 +194,32 @@ def test_fetch_prints_what_it_got_and_exits_1_when_it_stopped_early(monkeypatch,
 
 def test_fetch_prints_how_many_requests_were_retried(monkeypatch, capsys):
     result = FetchResult(["2026000508"], [], None, {"list": 1, "pdf": 2})
-    monkeypatch.setattr(cli, "fetch_notices", lambda *a: result)
+    monkeypatch.setattr(NoticeFetcher, "fetch_notices", lambda *a: result)
     assert cli.main(["fetch", "--n", "1"]) == 0
     assert "다시 시도 3회(목록 1, 상세 0, PDF 2)" in capsys.readouterr().out
 
 
 def test_check_raw_reads_data_raw_writes_the_report_and_needs_no_llm(monkeypatch, fake_llm, capsys):
-    from cheongyak_extract.raw_check import RawScan
+    from cheongyak_extract.collect.raw_check import RawDirSummary
 
     calls = []
 
     def fake(raw_dir, out):
         calls.append((str(raw_dir), str(out)))
-        return RawScan(3, ["A", "B"], [], [("C", "상세에 공고문 링크 없음")], [])
+        return RawDirSummary(3, ["A", "B"], [], [("C", "상세에 공고문 링크 없음")], [])
 
-    monkeypatch.setattr(cli, "check_raw", fake)
+    monkeypatch.setattr(cli, "check_raw_dir", fake)
     assert cli.main(["check-raw"]) == 0
     assert calls == [("data/raw", "reports/raw.md")]
-    assert fake_llm == []  # make_ask를 부르지 않는다
+    assert fake_llm == []  # LlmAsk를 부르지 않는다
     assert "수집된 공고 2건" in capsys.readouterr().out
 
 
 def test_check_raw_exits_1_when_a_pdf_does_not_open(monkeypatch):
-    from cheongyak_extract.raw_check import RawScan
+    from cheongyak_extract.collect.raw_check import RawDirSummary
 
     monkeypatch.setattr(
-        cli, "check_raw", lambda *a: RawScan(1, [], [("A", "FileDataError")], [], [])
+        cli, "check_raw_dir", lambda *a: RawDirSummary(1, [], [("A", "FileDataError")], [], [])
     )
     assert cli.main(["check-raw", "--out", "x.md"]) == 1
 
@@ -198,18 +227,19 @@ def test_check_raw_exits_1_when_a_pdf_does_not_open(monkeypatch):
 def test_check_truth_command_makes_no_client_and_passes_paths(monkeypatch):
     calls = []
 
-    def spy(pbnos, raw_dir, labels_path, md, out):
-        calls.append((len(pbnos), str(raw_dir), str(labels_path), str(md), str(out)))
-        return Checked([], [], [])
+    def spy(checker, out):
+        paths = (checker.raw_dir, checker.labels_path, checker.extract_new_path, out)
+        calls.append((len(checker.pbnos), *map(str, paths)))
+        return TruthCheckResult([], [], [])
 
     def no_network(*a, **k):
         raise AssertionError("check-truth는 청약홈·OpenAI에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "run_check", spy)
-    monkeypatch.setattr(cli, "make_client", no_network)
-    monkeypatch.setattr(cli, "make_ask", no_network)
+    monkeypatch.setattr(SourceChecker, "check_truth", spy)
+    monkeypatch.setattr(cli, "open_client", no_network)
+    monkeypatch.setattr(cli, "LlmAsk", no_network)
     monkeypatch.setattr(
-        cli, "_new_pbnos", lambda: ["2026000001", "2026000002"]
+        cli, "_read_test_pbnos", lambda: ["2026000001", "2026000002"]
     )  # reports/extract-new.md 맨 위 목록
     assert cli.main(["check-truth"]) == 0
     assert calls == [
@@ -230,26 +260,28 @@ def test_check_truth_exits_1_with_a_message_when_it_cannot_compare(monkeypatch, 
     def boom(*a, **k):
         raise error
 
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_check", boom)
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(SourceChecker, "check_truth", boom)
     assert cli.main(["check-truth"]) == 1
     assert "대조할 수 없다" in capsys.readouterr().err
 
 
 def test_check_truth_exits_1_when_a_quote_is_not_found(monkeypatch, capsys):
-    from cheongyak_extract.truth_check import Cell
+    from cheongyak_extract.source_check.truth_cells import TruthCell
 
-    ungrounded = Cell("2026000001", "공급규모", "100", "100", 2, "없는 문장", None, True, True)
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_check", lambda *a, **k: Checked([ungrounded], [], []))
+    ungrounded = TruthCell("2026000001", "공급규모", "100", "100", 2, "없는 문장", None, True, True)
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(
+        SourceChecker, "check_truth", lambda *a, **k: TruthCheckResult([ungrounded], [], [])
+    )
     assert cli.main(["check-truth"]) == 1
     assert capsys.readouterr().out.strip() == "정규화 뒤 같은 칸 1/1, 근거를 못 찾은 칸 1"
 
 
 def pdf_result(skipped=(), problems=()):
-    from cheongyak_extract.pdf_fields import PdfResult
+    from cheongyak_extract.pdf_only.scores import PdfEvalResult
 
-    return PdfResult([], list(skipped), list(problems), 0)
+    return PdfEvalResult([], list(skipped), list(problems), 0)
 
 
 @pytest.mark.parametrize(
@@ -258,7 +290,7 @@ def pdf_result(skipped=(), problems=()):
 def test_eval_pdf_passes_the_set_labels_and_one_ask_per_field_group(
     monkeypatch, fake_llm, which, labels
 ):
-    from cheongyak_extract.pdf_fields import RESIDENT_BLOCK_SET, TWO_FIELD_SET
+    from cheongyak_extract.pdf_only.field_sets import RESIDENT_BLOCK_SET, TWO_FIELD_SET
 
     calls, schemas = [], []
     resident_ask = object()
@@ -267,23 +299,24 @@ def test_eval_pdf_passes_the_set_labels_and_one_ask_per_field_group(
         schemas.append(schema)
         return ASK if schema == TWO_FIELD_SET.schema else resident_ask
 
-    monkeypatch.setattr(cli, "make_ask", make)
-    monkeypatch.setattr(cli, "evaluate_pdf", lambda *a, **k: calls.append((a, k)) or pdf_result())
+    monkeypatch.setattr(cli, "LlmAsk", make)
+    monkeypatch.setattr(PdfFieldEvaluator, "evaluate", lambda *a: calls.append(a) or pdf_result())
 
     def no_network(*a, **k):
         raise AssertionError("eval-pdf는 청약홈에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "make_client", no_network)
+    monkeypatch.setattr(cli, "open_client", no_network)
     assert cli.main(["eval-pdf", "--set", which, "--out", "reports/x.md"]) == 0
-    (set_name, raw_dir, got_labels, ask, out), kw = calls[0]
-    assert (set_name, str(raw_dir), str(got_labels), ask, str(out)) == (
+    evaluator, set_name, got_labels, out = calls[0]
+    paths = (str(evaluator.raw_dir), str(got_labels), evaluator.ask, str(out))
+    assert (set_name, *paths) == (
         which,
         "data/raw",
         labels,
         ASK,
         "reports/x.md",
     )
-    assert kw == {"resident_ask": resident_ask}
+    assert evaluator.resident_ask is resident_ask
     assert schemas == [TWO_FIELD_SET.schema, RESIDENT_BLOCK_SET.schema]
 
 
@@ -296,13 +329,17 @@ def test_eval_pdf_requires_a_valid_set_and_out():
 
 
 def test_eval_pdf_exits_1_when_a_notice_was_skipped_or_a_label_was_flagged(monkeypatch):
-    from cheongyak_extract.pdf_fields import LabelCell
+    from cheongyak_extract.pdf_only.labels import LabelCell
 
     args = ["eval-pdf", "--set", "test", "--out", "x.md"]
-    monkeypatch.setattr(cli, "evaluate_pdf", lambda *a, **k: pdf_result([("A", "응답 없음")]))
+    monkeypatch.setattr(
+        PdfFieldEvaluator, "evaluate", lambda *a, **k: pdf_result([SkippedNotice("A", "응답 없음")])
+    )
     assert cli.main(args) == 1
     flagged = LabelCell("A", "f", "v", "q", 1, None, ("quote가 그 쪽 텍스트에 없음",))
-    monkeypatch.setattr(cli, "evaluate_pdf", lambda *a, **k: pdf_result(problems=[flagged]))
+    monkeypatch.setattr(
+        PdfFieldEvaluator, "evaluate", lambda *a, **k: pdf_result(problems=[flagged])
+    )
     assert cli.main(args) == 1
 
 
@@ -310,13 +347,13 @@ def test_eval_pdf_exits_1_with_a_message_when_labels_are_broken(monkeypatch, cap
     def boom(*a, **k):
         raise ValueError("칸이 149개다")
 
-    monkeypatch.setattr(cli, "evaluate_pdf", boom)
+    monkeypatch.setattr(PdfFieldEvaluator, "evaluate", boom)
     assert cli.main(["eval-pdf", "--set", "tune", "--out", "x.md"]) == 1
     assert "칸이 149개다" in capsys.readouterr().err
 
 
 def test_check_pdf_labels_makes_no_llm_and_exits_1_on_a_flagged_cell(monkeypatch, fake_llm, capsys):
-    from cheongyak_extract.pdf_fields import LabelCell
+    from cheongyak_extract.pdf_only.labels import LabelCell
 
     calls = []
     flagged = LabelCell("A", "f", "v", "q", 1, None, ("quote가 그 쪽 텍스트에 없음",))
@@ -343,26 +380,27 @@ def test_check_pdf_labels_makes_no_llm_and_exits_1_on_a_flagged_cell(monkeypatch
 
 
 def judged(rows=(), total=160, bad=(), dropped=()):
-    from cheongyak_extract.truth_check import Judged
+    from cheongyak_extract.source_check.judge_file import JudgeResult
 
-    return Judged(list(rows), total, list(bad), list(dropped))
+    return JudgeResult(list(rows), total, list(bad), list(dropped))
 
 
 def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, capsys):
     calls = []
 
-    def spy(pbnos, raw_dir, labels_path, md, judge, out):
-        calls.append((len(pbnos), *map(str, (raw_dir, labels_path, md, judge, out))))
-        row = {"jw": None, "html": "a", "pdf": "b", "quote": "q", "page": 1, "llm": "a"}
-        return judged([row, row, {**row, "pdf": None, "quote": None, "page": None}])
+    def spy(checker, judge, out):
+        paths = (checker.raw_dir, checker.labels_path, checker.extract_new_path, judge, out)
+        calls.append((len(checker.pbnos), *map(str, paths)))
+        row = JudgeRow("p", "f", html="a", pdf="b", quote="q", page=1, llm="a")
+        return judged([row, row, replace(row, pdf=None, quote=None, page=None)])
 
     def no_network(*a, **k):
         raise AssertionError("judge-source는 청약홈·OpenAI에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "run_judge", spy)
-    monkeypatch.setattr(cli, "make_client", no_network)
-    monkeypatch.setattr(cli, "make_ask", no_network)
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001", "2026000002"])
+    monkeypatch.setattr(SourceChecker, "judge_sources", spy)
+    monkeypatch.setattr(cli, "open_client", no_network)
+    monkeypatch.setattr(cli, "LlmAsk", no_network)
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001", "2026000002"])
     assert cli.main(["judge-source"]) == 0
     assert calls == [
         (
@@ -381,17 +419,21 @@ def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, caps
 
 
 def test_judge_source_prints_the_dropped_cell_count(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    dropped = [{"pbno": "2026000443", "field": "공급위치"}] * 3
-    monkeypatch.setattr(cli, "run_judge", lambda *a: judged(total=160, dropped=dropped))
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
+    dropped = [JudgeRow("2026000443", "공급위치", None, None, None, None, None)] * 3
+    monkeypatch.setattr(
+        SourceChecker, "judge_sources", lambda *a: judged(total=160, dropped=dropped)
+    )
     assert cli.main(["judge-source"]) == 0
     assert "정규화로 빠진 칸 3" in capsys.readouterr().out
 
 
 def test_judge_source_passes_the_out_path(monkeypatch):
     seen = []
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_judge", lambda *a: seen.append(str(a[-1])) or judged())
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(
+        SourceChecker, "judge_sources", lambda *a: seen.append(str(a[-1])) or judged()
+    )
     assert cli.main(["judge-source", "--out", "/tmp/x.md"]) == 0
     assert seen == ["/tmp/x.md"]
 
@@ -403,13 +445,17 @@ def test_judge_source_exits_1_with_a_message_when_it_cannot_judge(monkeypatch, c
     def boom(*a, **k):
         raise error
 
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_judge", boom)
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(SourceChecker, "judge_sources", boom)
     assert cli.main(["judge-source"]) == 1
     assert "판정 파일을 만들 수 없다" in capsys.readouterr().err
 
 
 def test_judge_source_exits_1_when_a_quote_is_not_found(monkeypatch):
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
-    monkeypatch.setattr(cli, "run_judge", lambda *a: judged(bad=[{"jw": None}]))
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(
+        SourceChecker,
+        "judge_sources",
+        lambda *a: judged(bad=[JudgeRow("p", "f", None, None, None, None, None)]),
+    )
     assert cli.main(["judge-source"]) == 1

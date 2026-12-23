@@ -1,19 +1,22 @@
 import pytest
 
-from cheongyak_extract.compare import (
-    Cell,
-    Counts,
-    LlmNew,
-    _same_cells,
-    count,
-    cross,
-    parse_llm_new,
-    parse_llm_tune,
+from cheongyak_extract.compare import require_same_total
+from cheongyak_extract.evaluate.regex_cells import RegexCell, RegexResult
+from cheongyak_extract.evaluate.reports.committed_reports import (
+    ExtractNewReport,
+    StateCounts,
+    parse_extract_new_report,
+    parse_extract_tune_report,
     parse_pbnos,
     parse_regex_summary,
-    parse_regex_tune_last,
-    render,
+    parse_regex_tune_report,
 )
+from cheongyak_extract.evaluate.reports.regex_vs_llm import (
+    RegexVsLlmReport,
+    count_states,
+    split_cells_by_winner,
+)
+from cheongyak_extract.models import SkippedNotice
 
 LLM_NEW_MD = """\
 값을 남기는 조건 A·B·C안 (같은 LLM 응답에 건 결과):
@@ -60,9 +63,9 @@ LLM_TUNE_MD = """\
 
 
 def test_parse_llm_new_reads_the_c_row_field_rates_and_wrong_cells():
-    got = parse_llm_new(LLM_NEW_MD)
-    assert got == LlmNew(
-        counts=Counts(160, 158, 0, 2),
+    got = parse_extract_new_report(LLM_NEW_MD)
+    assert got == ExtractNewReport(
+        counts=StateCounts(160, 158, 0, 2),
         right_by_field={"공급위치": (20, 18), "당첨자 발표일": (20, 20)},
         wrong_cells={("2026000443", "공급위치"), ("2026000454", "입주예정월")},
     )
@@ -73,33 +76,38 @@ def test_parse_llm_new_refuses_a_report_where_llm_blanks_would_read_as_right():
         "| C | 160 | 158 (99%) | 0 (0%) | 2 (1%) |", "| C | 160 | 157 (98%) | 1 (1%) | 2 (1%) |"
     )
     with pytest.raises(ValueError, match="안 맞는다"):
-        parse_llm_new(with_blank)
+        parse_extract_new_report(with_blank)
     short_table = LLM_NEW_MD.replace(
         "| C | 160 | 158 (99%) | 0 (0%) | 2 (1%) |", "| C | 160 | 157 (98%) | 0 (0%) | 3 (2%) |"
     )
     with pytest.raises(ValueError):
-        parse_llm_new(short_table)
+        parse_extract_new_report(short_table)
 
 
 def test_parse_llm_tune_takes_the_last_c_row_of_the_per_edit_table_only():
-    assert parse_llm_tune(LLM_TUNE_MD) == Counts(232, 219, 6, 7)
+    assert parse_extract_tune_report(LLM_TUNE_MD) == StateCounts(232, 219, 6, 7)
 
 
 def test_parse_regex_summary_reads_the_count_line():
     assert parse_regex_summary(
         "x\n정답 있는 칸 160 · 맞음 111 · 비움 34 · 틀리게 채움 15\n"
-    ) == Counts(160, 111, 34, 15)
+    ) == StateCounts(160, 111, 34, 15)
 
 
 def test_parse_regex_tune_last_reads_the_last_edit_row():
     md = "| 수정 | 바꾼 것 | 맞음 | 비움 | 다른 값으로 채움 |\n| --- | --- | --- | --- | --- |\n"
     md += "| 0 | a | 155 (66.8%) | 56 (24.1%) | 21 (9.1%) |\n"
     md += "| 3 | b | 161 (69.4%) | 52 (22.4%) | 19 (8.2%) |\n"
-    assert parse_regex_tune_last(md) == Counts(232, 161, 52, 19)
+    assert parse_regex_tune_report(md) == StateCounts(232, 161, 52, 19)
 
 
 def test_parse_fails_loudly_when_the_report_format_changed():
-    for fn in (parse_llm_new, parse_llm_tune, parse_regex_summary, parse_regex_tune_last):
+    for fn in (
+        parse_extract_new_report,
+        parse_extract_tune_report,
+        parse_regex_summary,
+        parse_regex_tune_report,
+    ):
         with pytest.raises(ValueError):
             fn("표가 없다")
 
@@ -112,18 +120,18 @@ def test_parse_pbnos_joins_processed_and_skipped_without_duplicates():
 
 
 def test_same_cells_refuses_when_llm_and_regex_counted_different_cells():
-    _same_cells("재는 20건", 2, [cell("A", "f", "right"), cell("B", "f", "blank")])
+    require_same_total("재는 20건", 2, [cell("A", "f", "right"), cell("B", "f", "blank")])
     with pytest.raises(SystemExit, match="다듬는 29건"):
-        _same_cells("다듬는 29건", 232, [cell("A", "f", "right")])
+        require_same_total("다듬는 29건", 232, [cell("A", "f", "right")])
 
 
 def cell(pbno, field, state, value=None, truth="정답"):
-    return Cell(pbno, field, state, value, truth)
+    return RegexCell(pbno, field, state, value, truth)
 
 
 def test_count_uses_the_three_states():
     cells = [cell("A", "f", "right"), cell("B", "f", "blank"), cell("C", "f", "wrong", "x")]
-    assert count(cells) == Counts(3, 1, 1, 1)
+    assert count_states(cells) == StateCounts(3, 1, 1, 1)
 
 
 def test_cross_splits_cells_by_regex_state_against_llm_wrong_cells():
@@ -133,7 +141,7 @@ def test_cross_splits_cells_by_regex_state_against_llm_wrong_cells():
         cell("C", "f", "blank"),  # 정규식만 틀림
         cell("D", "f", "wrong", "x"),  # 둘 다 틀림
     ]
-    got = cross(cells, {("B", "f"), ("D", "f")})
+    got = split_cells_by_winner(cells, {("B", "f"), ("D", "f")})
     assert [(k, [c.pbno for c in v]) for k, v in got.items()] == [
         ("정규식 맞음, LLM 틀림", ["B"]),
         ("정규식 틀림, LLM 맞음", ["C"]),
@@ -144,16 +152,15 @@ def test_cross_splits_cells_by_regex_state_against_llm_wrong_cells():
 
 def test_render_puts_regex_and_llm_numbers_side_by_side_and_names_the_source():
     cells = [cell("A", "공급위치", "right"), cell("B", "공급위치", "blank")]
-    llm = LlmNew(Counts(2, 2, 0, 0), {"공급위치": (2, 2)}, set())
-    md = render(
-        new=cells,
+    llm = ExtractNewReport(StateCounts(2, 2, 0, 0), {"공급위치": (2, 2)}, set())
+    md = RegexVsLlmReport(
+        new_cells=cells,
         llm_new=llm,
-        tune=cells,
-        llm_tune=Counts(2, 1, 1, 0),
-        more=cells,
-        more_skipped=[("S", "스캔")],
+        tune_cells=cells,
+        llm_tune=StateCounts(2, 1, 1, 0),
+        remaining=RegexResult(cells, [SkippedNotice("S", "스캔")]),
         fields=("공급위치",),
-    )
+    ).render()
     assert "| 정규식 | 2 | 1 (50.0%) | 1 (50.0%) | 0 (0.0%) |" in md
     assert "| LLM(T0, C안) | 2 | 2 (100.0%) | 0 (0.0%) | 0 (0.0%) |" in md
     assert "| 공급위치 | 2 | 1 (50%) | 2 (100%) |" in md

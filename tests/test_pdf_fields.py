@@ -3,11 +3,61 @@ import json
 import pymupdf
 import pytest
 
-from cheongyak_extract import pdf_fields as pf
-from cheongyak_extract.extract import build_prompt
+from cheongyak_extract.constants import PDF_FIELDS
+from cheongyak_extract.pdf_only import labels as labels_module
+from cheongyak_extract.pdf_only.evaluator import PdfFieldEvaluator
+from cheongyak_extract.pdf_only.field_sets import (
+    RESIDENT_BLOCK_SET,
+    RESIDENT_FULL_SET,
+    RESIDENT_SENTENCE_SET,
+    RESIDENT_TABLE_SET,
+    TWO_FIELD_SET,
+)
+from cheongyak_extract.pdf_only.labels import (
+    BAD_SHAPE,
+    NO_NORMAL_FORM,
+    NO_RULE_NOTE,
+    NUMBER_NOT_IN_QUOTE,
+    QUOTE_NOT_ON_PAGE,
+    QUOTE_OUTSIDE_BLOCK,
+    SUM_NOT_100,
+    TEST_SET,
+    TUNE_SET,
+    LabelChecker,
+    find_label_problems,
+    load_label_file,
+)
+from cheongyak_extract.pdf_only.reports import label_report
+from cheongyak_extract.pdf_only.reports.label_report import check_pdf_labels
+from cheongyak_extract.pdf_only.reports.score_report import FROM_RULE, FROM_WHOLE
+from cheongyak_extract.pdf_only.resident_block import (
+    LinePosition,
+    ResidentBlockFinder,
+    RuleLineCounts,
+)
+from cheongyak_extract.pdf_only.samples import (
+    NoticeSplit,
+    list_readable_pbnos,
+    pick_notices,
+    pick_resident_notices,
+)
+from cheongyak_extract.pdf_only.scores import (
+    BLANK,
+    NULL_BLANK,
+    NULL_FILLED,
+    OTHER,
+    RIGHT,
+    judge_pdf_cell,
+)
+from cheongyak_extract.pdf_only.values import (
+    find_unquoted_numbers,
+    is_percent_sum_off,
+    normalize_pdf_value,
+)
+from cheongyak_extract.quoted_value import QuotedValue
 from pdfs import make_pdf
 
-RESALE, RESIDENT, INCOME = pf.PDF_FIELDS
+RESALE, RESIDENT, INCOME = PDF_FIELDS
 
 
 @pytest.mark.parametrize(
@@ -27,7 +77,7 @@ RESALE, RESIDENT, INCOME = pf.PDF_FIELDS
     ],
 )
 def test_resale_period_normal_form_is_months(value, want):
-    assert pf.normal_form(RESALE, value) == want
+    assert normalize_pdf_value(RESALE, value) == want
 
 
 @pytest.mark.parametrize(
@@ -41,7 +91,7 @@ def test_resale_period_normal_form_is_months(value, want):
     ],
 )
 def test_resident_ratio_normal_form_is_the_percentages_in_order(value, want):
-    assert pf.normal_form(RESIDENT, value) == want
+    assert normalize_pdf_value(RESIDENT, value) == want
 
 
 @pytest.mark.parametrize(
@@ -49,12 +99,12 @@ def test_resident_ratio_normal_form_is_the_percentages_in_order(value, want):
     [("100% (맞벌이 120%)", "100/120"), ("130%", "130"), ("소득 기준 없음", None)],
 )
 def test_newlywed_income_normal_form_is_the_percentages_in_order(value, want):
-    assert pf.normal_form(INCOME, value) == want
+    assert normalize_pdf_value(INCOME, value) == want
 
 
 def test_normal_form_of_an_unknown_field_is_an_error():
     with pytest.raises(ValueError):
-        pf.normal_form("공급위치", "서울")
+        normalize_pdf_value("공급위치", "서울")
 
 
 @pytest.mark.parametrize(
@@ -71,7 +121,7 @@ def test_normal_form_of_an_unknown_field_is_an_error():
     ],
 )
 def test_a_cell_whose_numbers_are_in_its_quote_has_no_problem(field, value, quote):
-    assert pf.number_problems(field, value, quote) == []
+    assert find_unquoted_numbers(field, value, quote) == []
 
 
 @pytest.mark.parametrize(
@@ -95,7 +145,7 @@ def test_a_cell_whose_numbers_are_in_its_quote_has_no_problem(field, value, quot
     ],
 )
 def test_a_number_that_is_not_in_the_quote_is_a_problem(field, value, quote, missing):
-    assert pf.number_problems(field, value, quote) == missing
+    assert find_unquoted_numbers(field, value, quote) == missing
 
 
 PAGES = ["표지", "전매제한 3년\n거주의무 없음", "소득 100% 맞벌이 120%"]
@@ -118,7 +168,7 @@ GOOD = {
     "2026000002": {RESALE: null(), RESIDENT: null(), INCOME: null()},
 }
 TEXTS = {"2026000001": PAGES, "2026000002": PAGES}
-SPLIT = pf.Split(["2026000001"], ["2026000002"])
+SPLIT = NoticeSplit(["2026000001"], ["2026000002"])
 
 
 def labels(cells=None, **top):
@@ -128,14 +178,14 @@ def labels(cells=None, **top):
 
 
 def check(data, **kw):
-    return pf.check_labels(data, SPLIT, TEXTS, expected=kw.pop("expected", 6), **kw)
+    return LabelChecker(SPLIT, TEXTS, cell_count=kw.pop("expected", 6), **kw).check(data)
 
 
 def test_good_labels_give_one_cell_per_notice_and_field_with_no_problem():
     cells = check(labels())
     assert len(cells) == 6
     assert [c.pbno for c in cells][:3] == ["2026000001"] * 3
-    assert [c.field for c in cells][:3] == list(pf.PDF_FIELDS)
+    assert [c.field for c in cells][:3] == list(PDF_FIELDS)
     assert all(c.problems == () for c in cells)
 
 
@@ -144,28 +194,28 @@ def test_a_cell_with_a_quote_that_is_not_on_its_page_is_flagged_not_raised():
     data["cells"]["2026000001"][RESALE] = cell("3년", "전매제한 3년", 3)  # 3쪽에는 없다
     (flagged,) = [c for c in check(data) if c.problems]
     assert (flagged.pbno, flagged.field) == ("2026000001", RESALE)
-    assert flagged.problems == (pf.QUOTE_NOT_ON_PAGE,)
+    assert flagged.problems == (QUOTE_NOT_ON_PAGE,)
 
 
 def test_a_cell_whose_page_is_out_of_range_is_flagged():
     data = labels()
     data["cells"]["2026000001"][RESALE] = cell("3년", "전매제한 3년", 9)
     (flagged,) = [c for c in check(data) if c.problems]
-    assert flagged.problems == (pf.QUOTE_NOT_ON_PAGE,)
+    assert flagged.problems == (QUOTE_NOT_ON_PAGE,)
 
 
 def test_a_number_missing_from_the_quote_is_flagged():
     data = labels()
     data["cells"]["2026000001"][INCOME] = cell("100% (맞벌이 150%)", "소득 100% 맞벌이 120%", 3)
     (flagged,) = [c for c in check(data) if c.problems]
-    assert flagged.problems == (f"{pf.NUMBER_NOT_IN_QUOTE}: 150",)
+    assert flagged.problems == (f"{NUMBER_NOT_IN_QUOTE}: 150",)
 
 
 def test_a_value_with_no_normal_form_is_flagged():
     data = labels()
     data["cells"]["2026000001"][RESALE] = cell("있음", "전매제한 3년", 2)
     (flagged,) = [c for c in check(data) if c.problems]
-    assert pf.NO_NORMAL_FORM in flagged.problems
+    assert NO_NORMAL_FORM in flagged.problems
 
 
 def test_a_null_cell_is_never_flagged():
@@ -205,11 +255,14 @@ def test_pick_is_the_seed_152_sample_of_the_sorted_list_split_into_tune_and_test
     import random
 
     pbnos = [f"2026{i:06d}" for i in range(100, 160)][::-1]  # 섞인 순서로 줘도 정렬해서 뽑는다
-    got = pf.pick(pbnos)
+    got = pick_notices(pbnos)
     sample = random.Random(152).sample(sorted(pbnos), 50)
-    assert got == pf.Split(sample[:20], sample[20:])
+    assert got == NoticeSplit(sample[:20], sample[20:])
     assert len(got.tune) == 20 and len(got.test) == 30
-    assert pf.pick(pbnos, n=4, tune=1).tune == random.Random(152).sample(sorted(pbnos), 4)[:1]
+    assert (
+        pick_notices(pbnos, count=4, tune_count=1).tune
+        == random.Random(152).sample(sorted(pbnos), 4)[:1]
+    )
 
 
 def test_eligible_notices_have_detail_and_a_pdf_with_text(tmp_path):
@@ -219,71 +272,76 @@ def test_eligible_notices_have_detail_and_a_pdf_with_text(tmp_path):
         (d / "notice.pdf").write_bytes(make_pdf(text))
         if pbno != "C3":  # detail.html이 없으면 수집된 공고가 아니다
             (d / "detail.html").write_text("<html></html>", encoding="utf-8")
-    assert pf.eligible_pbnos(tmp_path) == ["A1"]  # B2는 텍스트 없는 스캔 PDF
+    assert list_readable_pbnos(tmp_path) == ["A1"]  # B2는 텍스트 없는 스캔 PDF
 
 
 def test_two_field_set_has_no_resident_field_and_a_head_that_says_two():
-    fs = pf.TWO_FIELD_SET
+    fs = TWO_FIELD_SET
     assert fs.names == (RESALE, INCOME)
     assert tuple(fs.schema["properties"]) == (RESALE, INCOME)
-    assert "2개 필드" in fs.head and "8개" not in fs.head
-    prompt = build_prompt(["쪽"], fs)
+    assert "2개 필드" in fs.prompt_head and "8개" not in fs.prompt_head
+    prompt = fs.build_prompt(["쪽"])
     assert RESIDENT not in prompt and "①지역" not in prompt and "해당지역" not in prompt
 
 
 ALL_RESIDENT_SETS = [
-    pf.RESIDENT_BLOCK_SET,
-    pf.RESIDENT_TABLE_SET,
-    pf.RESIDENT_SENTENCE_SET,
-    pf.RESIDENT_FULL_SET,
+    RESIDENT_BLOCK_SET,
+    RESIDENT_TABLE_SET,
+    RESIDENT_SENTENCE_SET,
+    RESIDENT_FULL_SET,
 ]
 
 
 @pytest.mark.parametrize("fs", ALL_RESIDENT_SETS)
 def test_resident_sets_ask_only_the_resident_field_with_the_value_form_rules(fs):
     assert fs.names == (RESIDENT,)
-    assert fs.schema == pf.RESIDENT_BLOCK_SET.schema
+    assert fs.schema == RESIDENT_BLOCK_SET.schema
     assert tuple(fs.schema["properties"]) == (RESIDENT,)
-    assert "1개 필드" in fs.head
-    help_ = fs.help[RESIDENT]
+    assert "1개 필드" in fs.prompt_head
+    help_ = fs.descriptions[RESIDENT]
     assert "해당지역 100%" in help_ and "0%인 지역은 쓰지 않는다" in help_ and "더하면 100" in help_
 
 
 def test_each_block_rule_has_its_own_head_and_help():
-    block, table, sentence = pf.RESIDENT_BLOCK_SET, pf.RESIDENT_TABLE_SET, pf.RESIDENT_SENTENCE_SET
-    assert "지역우선 공급기준 표가 있는 부분" in table.head
-    assert "해당지역 거주자 우선 문장이 있는 부분" in sentence.head
-    assert "일반공급 ①지역 묶음" not in table.head + sentence.head
-    assert "일반공급 '① 지역' 줄" in block.help[RESIDENT]
-    assert "우선공급 비율" in table.help[RESIDENT] and "읽지 않는다" in table.help[RESIDENT]
-    assert "'해당지역 100%'다" in sentence.help[RESIDENT]
-    assert len({fs.help[RESIDENT] for fs in ALL_RESIDENT_SETS}) == 4
+    block, table, sentence = RESIDENT_BLOCK_SET, RESIDENT_TABLE_SET, RESIDENT_SENTENCE_SET
+    assert "지역우선 공급기준 표가 있는 부분" in table.prompt_head
+    assert "해당지역 거주자 우선 문장이 있는 부분" in sentence.prompt_head
+    assert "일반공급 ①지역 묶음" not in table.prompt_head + sentence.prompt_head
+    assert "일반공급 '① 지역' 줄" in block.descriptions[RESIDENT]
+    assert (
+        "우선공급 비율" in table.descriptions[RESIDENT]
+        and "읽지 않는다" in table.descriptions[RESIDENT]
+    )
+    assert "'해당지역 100%'다" in sentence.descriptions[RESIDENT]
+    assert len({fs.descriptions[RESIDENT] for fs in ALL_RESIDENT_SETS}) == 4
 
 
 def test_the_block_set_says_the_text_is_the_block_and_the_full_set_gives_rules_2_and_3():
-    assert "일반공급 ①지역 묶음" in pf.RESIDENT_BLOCK_SET.head
-    assert "전체 텍스트" in pf.RESIDENT_FULL_SET.head
-    full = pf.RESIDENT_FULL_SET.help[RESIDENT]
+    assert "일반공급 ①지역 묶음" in RESIDENT_BLOCK_SET.prompt_head
+    assert "전체 텍스트" in RESIDENT_FULL_SET.prompt_head
+    full = RESIDENT_FULL_SET.descriptions[RESIDENT]
     assert full.index("지역우선 공급기준 표") < full.index("해당지역 거주자 우선 문장")
     assert "다자녀" in full and "읽지 않는다" in full
     assert "한 줄, 길어도 연속된 두 줄" in full and "실제로 들어 있는 쪽의 번호" in full
-    assert "한 줄, 길어도" not in pf.RESIDENT_BLOCK_SET.help[RESIDENT]  # 묶음 쪽은 고치지 않았다
+    assert (
+        "한 줄, 길어도" not in RESIDENT_BLOCK_SET.descriptions[RESIDENT]
+    )  # 묶음 쪽은 고치지 않았다
 
 
 @pytest.mark.parametrize(
     "truth,got,want",
     [
-        ("3년", "36개월", pf.RIGHT),
-        ("3년", None, pf.BLANK),
-        ("3년", "  ", pf.BLANK),
-        ("3년", "6개월", pf.OTHER),
-        ("3년", "있음", pf.OTHER),  # 정규형을 못 만드는 값은 다른 값이다
-        (None, None, pf.NULL_BLANK),
-        (None, "3년", pf.NULL_FILLED),
+        ("3년", "36개월", RIGHT),
+        ("3년", None, BLANK),
+        ("3년", "  ", BLANK),
+        ("3년", "6개월", OTHER),
+        ("3년", "있음", OTHER),  # 정규형을 못 만드는 값은 다른 값이다
+        (None, None, NULL_BLANK),
+        (None, "3년", NULL_FILLED),
     ],
 )
 def test_cell_state_compares_normal_forms(truth, got, want):
-    assert pf.cell_state(RESALE, truth, got) == want
+    assert judge_pdf_cell(RESALE, truth, got) == want
 
 
 # --- eval-pdf: 가짜 ask와 테스트 안에서 만든 PDF ---
@@ -333,7 +391,7 @@ def raw_and_labels(tmp_path):
         json.dumps({"tune": ["T"], "test": ["A", "B", "K"], "cells": cells}, ensure_ascii=False),
         encoding="utf-8",
     )
-    return raw, path, pf.Split(["T"], ["A", "B", "K"])
+    return raw, path, NoticeSplit(["T"], ["A", "B", "K"])
 
 
 @pytest.fixture
@@ -349,7 +407,7 @@ def resident_set(tmp_path):
     path.write_text(
         json.dumps({"test": ["P", "Q"], "cells": cells}, ensure_ascii=False), encoding="utf-8"
     )
-    return raw, path, pf.Split([], ["P", "Q"])
+    return raw, path, NoticeSplit([], ["P", "Q"])
 
 
 def fake_ask(prompt):
@@ -381,9 +439,8 @@ def run_eval(raw_and_labels, set_name, tmp_path, ask=fake_ask, **kw):
     raw, labels_path, split = raw_and_labels
     out = tmp_path / "out.md"
     expected = 12 if set_name == "tune" else 2
-    result = pf.evaluate_pdf(
-        set_name, raw, labels_path, ask, out, split=split, expected=expected, **kw
-    )
+    evaluator = PdfFieldEvaluator(raw, ask, **kw)
+    result = evaluator.evaluate(set_name, labels_path, out, split, expected)
     return result, out.read_text(encoding="utf-8")
 
 
@@ -391,20 +448,20 @@ def test_eval_scores_all_five_cell_states(raw_and_labels, tmp_path):
     result, md = run_eval(raw_and_labels, "tune", tmp_path)
     got = {(c.pbno, c.field): c.state for c in result.cells}
     assert got == {
-        ("T", RESALE): pf.RIGHT,
-        ("T", RESIDENT): pf.NULL_BLANK,
-        ("T", INCOME): pf.NULL_BLANK,
-        ("A", RESALE): pf.RIGHT,
-        ("A", RESIDENT): pf.BLANK,
-        ("A", INCOME): pf.OTHER,
-        ("B", RESALE): pf.NULL_BLANK,
-        ("B", RESIDENT): pf.NULL_FILLED,
-        ("B", INCOME): pf.NULL_BLANK,
-        ("K", RESALE): pf.NULL_BLANK,
-        ("K", RESIDENT): pf.OTHER,
-        ("K", INCOME): pf.NULL_BLANK,
+        ("T", RESALE): RIGHT,
+        ("T", RESIDENT): NULL_BLANK,
+        ("T", INCOME): NULL_BLANK,
+        ("A", RESALE): RIGHT,
+        ("A", RESIDENT): BLANK,
+        ("A", INCOME): OTHER,
+        ("B", RESALE): NULL_BLANK,
+        ("B", RESIDENT): NULL_FILLED,
+        ("B", INCOME): NULL_BLANK,
+        ("K", RESALE): NULL_BLANK,
+        ("K", RESIDENT): OTHER,
+        ("K", INCOME): NULL_BLANK,
     }
-    assert result.skipped == [] and result.label_problems == []
+    assert result.skipped == [] and result.flagged_labels == []
 
 
 def test_tune_asks_every_notice_of_the_file_for_resident_and_the_other_two_separately(
@@ -465,11 +522,11 @@ def test_the_block_page_number_is_the_real_page_and_evidence_outside_it_is_blank
         return json.dumps({RESIDENT: cellv}, ensure_ascii=False)
 
     out = tmp_path / "out.md"
-    result = pf.evaluate_pdf("test", raw, labels, ask, out, split=pf.Split([], ["Z"]), expected=1)
+    result = PdfFieldEvaluator(raw, ask).evaluate("test", labels, out, NoticeSplit([], ["Z"]), 1)
     assert "<page 2>" in asked[0] and "<page 1>" not in asked[0]
     (scored,) = result.cells
-    assert scored.state == pf.BLANK and scored.source == pf.FROM_RULE_1
-    assert scored.why is not None
+    assert scored.state == BLANK and scored.source == FROM_RULE[1]
+    assert scored.blank_reason is not None
 
 
 def test_each_block_rule_gets_its_own_prompt_and_its_own_source_name(tmp_path):
@@ -496,9 +553,9 @@ def test_each_block_rule_gets_its_own_prompt_and_its_own_source_name(tmp_path):
         return json.dumps({RESIDENT: {"value": None, "evidence": None, "page": None}})
 
     out = tmp_path / "o.md"
-    split = pf.Split([], list(texts))
-    result = pf.evaluate_pdf("test", raw, path, ask, out, split=split, expected=3)
-    assert [c.source for c in result.cells] == [pf.FROM_RULE_2, pf.FROM_RULE_3, pf.FROM_WHOLE]
+    split = NoticeSplit([], list(texts))
+    result = PdfFieldEvaluator(raw, ask).evaluate("test", path, out, split, 3)
+    assert [c.source for c in result.cells] == [FROM_RULE[2], FROM_RULE[3], FROM_WHOLE]
     u, v, w = asked
     assert "지역우선 공급기준 표가 있는 부분" in u and "아무 말도" not in u and "U단지" in u
     assert "해당지역 거주자 우선 문장이 있는 부분" in v and "다음" in v and "공고V" not in v
@@ -515,7 +572,7 @@ def test_test_set_asks_only_the_resident_field_and_scores_only_resident_cells(
     result, md = run_eval(resident_set, "test", tmp_path, lambda p: asked.append(p) or fake_ask(p))
     assert len(asked) == 2 and all("다음 1개 필드" in p for p in asked)
     got = {(c.pbno, c.field, c.source): c.state for c in result.cells}
-    assert got == {("P", RESIDENT, "묶음(규칙 1)"): pf.RIGHT, ("Q", RESIDENT, "전체"): pf.BLANK}
+    assert got == {("P", RESIDENT, "묶음(규칙 1)"): RIGHT, ("Q", RESIDENT, "전체"): BLANK}
     assert f"| {RESIDENT} | 2 | 1 | 1 | 0 | 0 | 0 | 0 |" in md.split("필드별")[1]
     assert RESALE not in md and INCOME not in md
 
@@ -526,7 +583,7 @@ def test_label_problems_are_counted_only_for_the_notices_of_the_set(raw_and_labe
     data["cells"]["T"][RESALE] = cell("6개월", "전매제한 9개월", 1)
     labels_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     result, md = run_eval(raw_and_labels, "tune", tmp_path)
-    assert [c.pbno for c in result.label_problems] == ["T"]
+    assert [c.pbno for c in result.flagged_labels] == ["T"]
     assert "정답 검사에 걸린 칸 1개" in md
 
 
@@ -542,7 +599,7 @@ def test_report_counts_resident_cells_by_source_and_flags_a_sum_other_than_100(
     assert "| 전체 | 3 | 0 (0.0%) | 1 (100.0%) | 0 (0.0%) | 1 (50.0%) | 1 (50.0%) |" in top
     assert "100이 아닌 거주지 칸 1개" in top
     assert [
-        c.sum_off for c in result.cells if c.field == RESIDENT and c.source == "묶음(규칙 1)"
+        c.is_sum_off for c in result.cells if c.field == RESIDENT and c.source == "묶음(규칙 1)"
     ] == [True]
 
 
@@ -576,8 +633,8 @@ def test_report_top_has_counts_with_percent_then_per_field(raw_and_labels, tmp_p
 
 
 def test_report_sums_input_tokens_and_lists_skipped_notices(raw_and_labels, tmp_path):
-    from cheongyak_extract.extract import Usage
-    from cheongyak_extract.llm import BadResponse
+    from cheongyak_extract.errors import BadResponse
+    from cheongyak_extract.models import TokenUsage
 
     class Ask:
         last_usage = None
@@ -585,12 +642,12 @@ def test_report_sums_input_tokens_and_lists_skipped_notices(raw_and_labels, tmp_
         def __call__(self, prompt):
             if "공고B" in prompt:
                 raise BadResponse("응답 본문이 비어 있음")
-            self.last_usage = Usage(1000, 10)
+            self.last_usage = TokenUsage(1000, 10)
             return fake_ask(prompt)
 
     result, md = run_eval(raw_and_labels, "tune", tmp_path, Ask())
     assert "입력 토큰 합계: 6,000" in md  # 공고 T·A·K가 두 번씩 불렀다
-    assert [p for p, _ in result.skipped] == ["B"]
+    assert [notice.pbno for notice in result.skipped] == ["B"]
     assert "B" in md.split("건너뛴 공고")[1]
     assert len(result.cells) == 9  # B를 뺀 세 공고의 세 칸씩
 
@@ -598,14 +655,14 @@ def test_report_sums_input_tokens_and_lists_skipped_notices(raw_and_labels, tmp_
 def test_the_two_asks_may_be_different_objects_and_tokens_are_read_from_each(
     raw_and_labels, tmp_path
 ):
-    from cheongyak_extract.extract import Usage
+    from cheongyak_extract.models import TokenUsage
 
     class Ask:
         def __init__(self, tokens):
             self.tokens, self.last_usage = tokens, None
 
         def __call__(self, prompt):
-            self.last_usage = Usage(self.tokens, 1)
+            self.last_usage = TokenUsage(self.tokens, 1)
             return fake_ask(prompt)
 
     _, md = run_eval(raw_and_labels, "tune", tmp_path, Ask(100), resident_ask=Ask(7))
@@ -618,7 +675,7 @@ def test_eval_reports_label_problems_but_still_scores(raw_and_labels, tmp_path):
     data["cells"]["A"][RESALE] = cell("3년", "전매제한 5년", 1)
     labels_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     result, md = run_eval(raw_and_labels, "tune", tmp_path)
-    assert [(c.pbno, c.field) for c in result.label_problems] == [("A", RESALE)]
+    assert [(c.pbno, c.field) for c in result.flagged_labels] == [("A", RESALE)]
     assert "정답 검사에 걸린 칸 1개" in md
 
 
@@ -648,7 +705,7 @@ def test_a_malformed_reply_skips_the_notice_instead_of_scoring_null_blank(
     result, md = run_eval(
         raw_and_labels, "tune", tmp_path, lambda p: bad if "공고B" in p else fake_ask(p)
     )
-    assert [p for p, _ in result.skipped] == ["B"]
+    assert [notice.pbno for notice in result.skipped] == ["B"]
     assert {c.pbno for c in result.cells} == {"T", "A", "K"}
     assert "B:" in md.split("건너뛴 공고")[1]
 
@@ -665,12 +722,12 @@ def test_a_malformed_reply_from_only_one_of_the_two_calls_still_skips_the_notice
         return fake_ask(prompt)
 
     result, _ = run_eval(raw_and_labels, "tune", tmp_path, ask)
-    assert [p for p, _ in result.skipped] == [pbno]
+    assert [notice.pbno for notice in result.skipped] == [pbno]
     assert pbno not in {c.pbno for c in result.cells}
 
 
 def test_a_notice_over_the_context_limit_is_skipped_not_fatal(raw_and_labels, tmp_path):
-    from cheongyak_extract.llm import ContextExceeded
+    from cheongyak_extract.errors import ContextExceeded
 
     def ask(prompt):
         if "공고B" in prompt:
@@ -678,7 +735,7 @@ def test_a_notice_over_the_context_limit_is_skipped_not_fatal(raw_and_labels, tm
         return fake_ask(prompt)
 
     result, md = run_eval(raw_and_labels, "tune", tmp_path, ask)
-    assert [p for p, _ in result.skipped] == ["B"]
+    assert [notice.pbno for notice in result.skipped] == ["B"]
     assert "컨텍스트 한도 초과" in md.split("건너뛴 공고")[1]
     assert len(result.cells) == 9
 
@@ -686,7 +743,7 @@ def test_a_notice_over_the_context_limit_is_skipped_not_fatal(raw_and_labels, tm
 def test_a_value_with_no_ground_on_the_page_is_blank_and_the_reason_is_reported(
     raw_and_labels, tmp_path
 ):
-    from cheongyak_extract.extract import NEITHER_IN_PAGE
+    from cheongyak_extract.extract.field_extractor import NEITHER_IN_PAGE
 
     def ask(prompt):
         if "공고A" not in prompt or "다음 1개 필드" in prompt:
@@ -697,7 +754,7 @@ def test_a_value_with_no_ground_on_the_page_is_blank_and_the_reason_is_reported(
 
     result, md = run_eval(raw_and_labels, "tune", tmp_path, ask)
     cell_a = next(c for c in result.cells if (c.pbno, c.field) == ("A", RESALE))
-    assert (cell_a.state, cell_a.value, cell_a.why) == (pf.BLANK, None, NEITHER_IN_PAGE)
+    assert (cell_a.state, cell_a.value, cell_a.blank_reason) == (BLANK, None, NEITHER_IN_PAGE)
     assert NEITHER_IN_PAGE in md
 
 
@@ -710,24 +767,24 @@ def test_a_label_file_without_tune_key_is_read_when_the_split_has_no_tune():
         "test": ["P"],
         "cells": {"P": {RESIDENT: cell("해당지역 100%", "해당지역 거주자(수원시)", 3)}},
     }
-    got = pf.check_labels(data, pf.Split([], ["P"]), pages, expected=1, fields=(RESIDENT,))
+    got = LabelChecker(NoticeSplit([], ["P"]), pages, (RESIDENT,), 1).check(data)
     assert [(c.pbno, c.field, c.problems, c.rule) for c in got] == [("P", RESIDENT, (), 1)]
     with pytest.raises(ValueError, match="test"):
-        pf.check_labels({**data, "tune": []}, pf.Split([], ["P"]), pages, 1, (RESIDENT,))
+        LabelChecker(NoticeSplit([], ["P"]), pages, (RESIDENT,), 1).check({**data, "tune": []})
 
 
 def test_a_resident_only_file_with_another_field_is_an_error():
     pages = {"P": BLOCK_PAGES}
     data = {"test": ["P"], "cells": {"P": {RESALE: null(), RESIDENT: null()}}}
     with pytest.raises(ValueError, match="필드가 더 있다"):
-        pf.check_labels(data, pf.Split([], ["P"]), pages, 1, (RESIDENT,))
+        LabelChecker(NoticeSplit([], ["P"]), pages, (RESIDENT,), 1).check(data)
 
 
 def test_label_rule_is_the_rule_of_the_block_the_code_picks_not_the_note():
     def label(pages, note, value="해당지역 100%"):
         raw = cell(value, "해당지역 거주자 우선", 2, note) if value else null()
         data = {"test": ["P"], "cells": {"P": {RESIDENT: raw}}}
-        (got,) = pf.check_labels(data, pf.Split([], ["P"]), {"P": pages}, 1, (RESIDENT,))
+        (got,) = LabelChecker(NoticeSplit([], ["P"]), {"P": pages}, (RESIDENT,), 1).check(data)
         return got.rule, got.block_page
 
     assert label(BLOCK_PAGES, None) == (1, 3)
@@ -741,13 +798,13 @@ def test_quote_outside_block_is_judged_against_the_rule_2_and_rule_3_block_text(
     def problems(pages, quote, page=2):
         raw = cell("해당지역 100%", quote, page, "공통 표")
         data = {"test": ["P"], "cells": {"P": {RESIDENT: raw}}}
-        (got,) = pf.check_labels(data, pf.Split([], ["P"]), {"P": pages}, 1, (RESIDENT,))
+        (got,) = LabelChecker(NoticeSplit([], ["P"]), {"P": pages}, (RESIDENT,), 1).check(data)
         return got.problems
 
-    assert pf.QUOTE_OUTSIDE_BLOCK in problems(TABLE_PAGES, "■ 안내")  # 제목 줄 위
-    assert pf.QUOTE_OUTSIDE_BLOCK not in problems(TABLE_PAGES, "② 기타지역   0%")
-    assert pf.QUOTE_OUTSIDE_BLOCK in problems(SENTENCE_PAGES, "그 다음 줄")  # 문장 줄 + 다음 줄 밖
-    assert pf.QUOTE_OUTSIDE_BLOCK not in problems(SENTENCE_PAGES, "다음 줄")
+    assert QUOTE_OUTSIDE_BLOCK in problems(TABLE_PAGES, "■ 안내")  # 제목 줄 위
+    assert QUOTE_OUTSIDE_BLOCK not in problems(TABLE_PAGES, "② 기타지역   0%")
+    assert QUOTE_OUTSIDE_BLOCK in problems(SENTENCE_PAGES, "그 다음 줄")  # 문장 줄 + 다음 줄 밖
+    assert QUOTE_OUTSIDE_BLOCK not in problems(SENTENCE_PAGES, "다음 줄")
 
 
 def test_pick_resident_takes_30_from_the_sorted_rest_with_seed_1522():
@@ -755,14 +812,24 @@ def test_pick_resident_takes_30_from_the_sorted_rest_with_seed_1522():
 
     pbnos = [f"2026{i:06d}" for i in range(100, 200)][::-1]
     used = sorted(pbnos)[:50]
-    got = pf.pick_resident(pbnos, used)
+    got = pick_resident_notices(pbnos, used)
     rest = sorted(set(pbnos) - set(used))
-    assert got == pf.Split([], random.Random(1522).sample(rest, 30))
+    assert got == NoticeSplit([], random.Random(1522).sample(rest, 30))
     assert len(got.test) == 30 and not set(got.test) & set(used)
 
 
+def use_small_label_sets(monkeypatch, sizes):
+    """정답 파일마다 (공고, 칸 수)를 테스트용으로 바꾼다. 나머지는 실제 코드가 읽는다."""
+
+    def load_small(raw_dir, path, label_set, readable_pbnos):
+        split, cell_count = sizes[label_set]
+        return load_label_file(raw_dir, path, label_set, split, cell_count, readable_pbnos)
+
+    monkeypatch.setattr(label_report, "load_label_file", load_small)
+
+
 def test_labels_report_counts_blocks_rules_reasons_and_both_files(
-    raw_and_labels, resident_set, tmp_path
+    raw_and_labels, resident_set, tmp_path, monkeypatch
 ):
     raw, labels_path, split = raw_and_labels
     raw30, path30, split30 = resident_set
@@ -774,16 +841,8 @@ def test_labels_report_counts_blocks_rules_reasons_and_both_files(
     data["cells"]["A"][RESALE] = cell("6개월, 3년", "전매제한 3년", 1)  # 6이 quote에 없다
     labels_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "labels.md"
-    cells = pf.check_pdf_labels(
-        raw,
-        labels_path,
-        path30,
-        out,
-        tune_split=split,
-        test_split=split30,
-        tune_expected=12,
-        test_expected=2,
-    )
+    use_small_label_sets(monkeypatch, {TUNE_SET: (split, 12), TEST_SET: (split30, 2)})
+    cells = check_pdf_labels(raw, labels_path, path30, out)
     md = out.read_text(encoding="utf-8")
     assert len(cells) == 14 and len([c for c in cells if c.problems]) == 1
     # 공고 6건(T A B K P Q) 중 K·P에 묶음이 있다
@@ -816,24 +875,16 @@ def test_labels_report_names_the_rule_found_in_the_unsorted_text(
         (raw / src.name).mkdir()
         for f in src.iterdir():
             (raw / src.name / f.name).write_bytes(f.read_bytes())
-    real = pf.pdf_pages
+    real = label_report.read_pages
     # A는 sort=True 텍스트에 묶음이 없고 sort=False 텍스트에는 규칙 2 표가 있다
     monkeypatch.setattr(
-        pf,
-        "pdf_pages",
+        label_report,
+        "read_pages",
         lambda path, sort=True: real(path) if sort or path.parent.name != "A" else TABLE_PAGES,
     )
     out = tmp_path / "labels.md"
-    pf.check_pdf_labels(
-        raw,
-        labels_path,
-        path30,
-        out,
-        tune_split=split,
-        test_split=split30,
-        tune_expected=12,
-        test_expected=2,
-    )
+    use_small_label_sets(monkeypatch, {TUNE_SET: (split, 12), TEST_SET: (split30, 2)})
+    check_pdf_labels(raw, labels_path, path30, out)
     md = out.read_text(encoding="utf-8")
     assert "| A | 순위 줄 0 · ①지역 줄 0 · 제목 줄 0 · 문장 0 | 규칙 2 |" in md
     assert "| Q | 순위 줄 0 · ①지역 줄 0 · 제목 줄 0 · 문장 0 | 없음 |" in md
@@ -859,14 +910,14 @@ GENERAL = (
 
 def test_resident_block_picks_the_general_supply_one_not_the_multi_child_50_percent():
     pages = ["표지", MULTI_CHILD, ELDER, GENERAL]  # 2026000449 꼴
-    got = pf.resident_block(pages)
+    got = ResidentBlockFinder(pages).find()
     assert got.page == 4
     assert "해당지역 거주자(수원시 거주자)" in got.text
     assert "50%" not in got.text
 
 
 def test_resident_block_runs_from_the_marker_to_just_before_the_next_marker_line():
-    got = pf.resident_block([GENERAL])
+    got = ResidentBlockFinder([GENERAL]).find()
     assert got.text.startswith("■ ①지역")
     assert "경기도 거주자)" in got.text
     assert "②가점" not in got.text and "전용면적" not in got.text
@@ -880,7 +931,7 @@ def test_resident_block_follows_the_line_after_a_marker_only_line():
         " 선정방법  ■ ②가점\n"
         "     - 적용비율\n"
     )  # 2026000312 꼴: 「■ ①지역」만 한 줄이고 내용은 다음 줄에 있다
-    got = pf.resident_block(["표지", page])
+    got = ResidentBlockFinder(["표지", page]).find()
     assert got.page == 2
     assert "춘천시 6개월 이상" in got.text
     assert "②가점" not in got.text and "적용비율" not in got.text
@@ -894,19 +945,19 @@ def test_resident_block_follows_the_line_after_a_marker_only_line():
     ],
 )
 def test_resident_block_allows_spaces_inside_the_markers(order, area):
-    got = pf.resident_block([f"{order}\n{area}\n"])
+    got = ResidentBlockFinder([f"{order}\n{area}\n"]).find()
     assert got is not None and "해당지역 거주자" in got.text
 
 
 def test_resident_block_is_none_without_the_2nd_rank_line():
-    assert pf.resident_block(["표지", MULTI_CHILD, ELDER]) is None
-    assert pf.resident_block([]) is None
+    assert ResidentBlockFinder(["표지", MULTI_CHILD, ELDER]).find() is None
+    assert ResidentBlockFinder([]).find() is None
 
 
 def test_resident_block_is_none_when_the_area_line_is_more_than_3_text_lines_below():
     # 빈 줄은 세지 않는다. 글이 든 줄 3개를 지나면 ①지역 줄이 아니다
     page = "- 2순위  : ①지역 → ②추첨\n\nㄱ\n\nㄴ\n\nㄷ\n\n■ ①지역 : 해당지역 거주자\n"
-    assert pf.resident_block([page]) is None
+    assert ResidentBlockFinder([page]).find() is None
 
 
 # --- 규칙 1이 받는 꼴(#179 설계 §설계 결정 1) ---
@@ -923,7 +974,7 @@ def test_resident_block_reads_a_bracketed_rank_line_and_skips_blank_lines_to_the
         f" ① 지역 : {REGION}\n"
         " ② 가점\n"
     )
-    got = pf.resident_block(["표지", page])
+    got = ResidentBlockFinder(["표지", page]).find()
     assert got.page == 2
     assert got.text == f"① 지역 : {REGION}"
 
@@ -933,7 +984,7 @@ def test_resident_block_allows_a_head_mark_other_than_the_square_or_none(mark):
     # 2026000116·274·342·382·445·455·471 꼴
     order = "        - 2순위  : ①지역 → ②추첨\n"
     page = f"{order}         {mark}①지역  : {REGION}\n         {mark}②가점\n"
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.text.endswith(REGION) and "②" not in got.text
     assert got.text.startswith(mark.strip() or "①")
 
@@ -944,14 +995,14 @@ def test_resident_block_does_not_take_the_wrapped_rest_of_an_order_line_for_the_
         " ① 지역 ▶ ② 가점 ▶ ③ 청약통장 ]\n"  # 순위 줄이 줄을 넘어 이어진 것
         f" ① 지역 : {REGION}\n"
     )
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.text == f"① 지역 : {REGION}"
 
 
 def test_resident_block_follows_a_rank_line_at_the_end_of_a_page_to_the_area_line_on_the_next():
     # 2026000454 꼴: 순위 줄은 8쪽 끝, ①지역 줄은 9쪽 첫 줄. 쪽 번호는 ①지역 줄이 있는 쪽이다
     pages = ["- 2순위  : ①지역 → ②추첨\n\n   - 8 -", f"■ ①지역  : {REGION}\n\n■ ②가점\n"]
-    got = pf.resident_block(pages)
+    got = ResidentBlockFinder(pages).find()
     assert got.page == 2 and REGION in got.text
 
 
@@ -961,7 +1012,7 @@ def test_resident_block_goes_on_over_a_page_break_until_the_next_marker_line():
         f"- 2순위  : ①지역 → ②추첨\n■ ①지역 : {REGION}\n  → 기타 거주자\n",
         "  (경기도 6개월 이상 거주자)\n※ 안내\n■ ②가점\n",
     ]
-    got = pf.resident_block(pages)
+    got = ResidentBlockFinder(pages).find()
     assert got.page == 1
     assert "(경기도 6개월 이상 거주자)" in got.text
     assert "안내" not in got.text
@@ -972,7 +1023,7 @@ def test_resident_block_ends_at_a_line_that_starts_with_a_marker_or_has_the_circ
         page = (
             f"- 2순위  : ①지역 → ②추첨\n■ ①지역 : {REGION}\n  이어지는 줄\n{stop}\n끝나고 난 줄\n"
         )
-        got = pf.resident_block([page])
+        got = ResidentBlockFinder([page]).find()
         assert "이어지는 줄" in got.text and "끝나고 난 줄" not in got.text, stop
 
 
@@ -983,7 +1034,7 @@ def test_resident_block_ends_at_a_marker_in_the_middle_of_a_line_too():
         f"- 2순위  : ①지역 → ②추첨\n■ ①지역 : {REGION}\n  이어지는 줄\n"
         "  당첨자 선정방법  ■ 다음 항목\n끝나고 난 줄\n"
     )
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert "이어지는 줄" in got.text
     assert "다음 항목" not in got.text and "끝나고 난 줄" not in got.text
 
@@ -1002,19 +1053,26 @@ SENTENCE_PAGES = ["표지", f"{GENERAL_TITLE}\n앞 줄\n  {SENTENCE}\n다음 줄
 
 def test_rule_lines_counts_a_sentence_only_when_it_is_on_one_page_like_rule_3_does():
     split = ["경쟁이 있을 경우", "거주자가 우선합니다."]  # 쪽을 넘는 문장은 규칙 3도 못 찾는다
-    assert pf.rule_lines(split) == (0, 0, 0, 0) and pf.resident_block(split) is None
+    assert (
+        ResidentBlockFinder(split).count_rule_lines() == RuleLineCounts(0, 0, 0, 0)
+        and ResidentBlockFinder(split).find() is None
+    )
 
 
 def test_rule_lines_counts_the_lines_each_rule_looks_for():
     pages = [*BLOCK_PAGES, *TABLE_PAGES, *SENTENCE_PAGES, "경쟁이 있을 경우\n거주자가 우선합니다."]
-    assert pf.rule_lines(pages) == (1, 2, 1, 2)
-    assert pf.rule_lines([SENTENCE, *SENTENCE_PAGES])[3] == 1  # 제목 줄보다 앞의 문장은 안 센다
-    assert pf.rule_lines(["표지", SENTENCE])[3] == 0  # 제목 줄이 없으면 규칙 3은 문장을 안 본다
-    assert pf.rule_lines(["표지"]) == (0, 0, 0, 0)
+    assert ResidentBlockFinder(pages).count_rule_lines() == RuleLineCounts(1, 2, 1, 2)
+    assert (
+        ResidentBlockFinder([SENTENCE, *SENTENCE_PAGES]).count_rule_lines().sentences == 1
+    )  # 제목 줄보다 앞의 문장은 안 센다
+    assert (
+        ResidentBlockFinder(["표지", SENTENCE]).count_rule_lines().sentences == 0
+    )  # 제목 줄이 없으면 규칙 3은 문장을 안 본다
+    assert ResidentBlockFinder(["표지"]).count_rule_lines() == RuleLineCounts(0, 0, 0, 0)
 
 
 def test_rule_1_block_says_it_is_rule_1():
-    assert pf.resident_block(BLOCK_PAGES).rule == 1
+    assert ResidentBlockFinder(BLOCK_PAGES).find().rule == 1
 
 
 LONG_BLOCK = "- 2순위  : ①지역 → ②추첨\n■ ①지역 : 해당지역 거주자 → 기타지역 거주자\n"
@@ -1022,36 +1080,39 @@ LONG_BLOCK = "- 2순위  : ①지역 → ②추첨\n■ ①지역 : 해당지역
 
 def test_rule_1_block_stops_at_five_text_lines_when_no_end_line_comes():
     page = LONG_BLOCK + "\n".join(f"표 줄{i}" for i in range(1, 9))  # 끝 줄 없이 글이 든 줄 9개
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.rule == 1
     assert got.text == "■ ①지역 : 해당지역 거주자 → 기타지역 거주자\n표 줄1\n표 줄2\n표 줄3\n표 줄4"
 
 
 def test_rule_1_cap_counts_text_lines_not_blank_lines():
     page = LONG_BLOCK + "\n\n".join(f"표 줄{i}" for i in range(1, 9))
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert len([x for x in got.text.split("\n") if x.strip()]) == 5
     assert got.text.endswith("표 줄4")
 
 
 def test_rule_1_cap_does_not_hand_over_to_rule_2_or_3():
     page = LONG_BLOCK + "\n".join(f"표 줄{i}" for i in range(1, 9))
-    assert pf.resident_block([page, *TABLE_PAGES, *SENTENCE_PAGES]).rule == 1
+    assert ResidentBlockFinder([page, *TABLE_PAGES, *SENTENCE_PAGES]).find().rule == 1
 
 
 def test_rule_1_end_line_before_the_cap_still_ends_the_block():
     page = LONG_BLOCK + "둘째\n■ 다음 머리\n셋째\n"
-    assert pf.resident_block([page]).text == "■ ①지역 : 해당지역 거주자 → 기타지역 거주자\n둘째"
+    assert (
+        ResidentBlockFinder([page]).find().text
+        == "■ ①지역 : 해당지역 거주자 → 기타지역 거주자\n둘째"
+    )
 
 
 def test_rule_1_cap_counts_across_pages():
     pages = [LONG_BLOCK + "줄1\n줄2", "줄3\n줄4\n줄5\n줄6"]
-    got = pf.resident_block(pages)
+    got = ResidentBlockFinder(pages).find()
     assert got.page == 1 and got.text.endswith("줄4") and "줄5" not in got.text
 
 
 def test_rule_2_block_runs_from_the_table_title_line_and_has_the_page_of_the_title():
-    got = pf.resident_block(TABLE_PAGES)
+    got = ResidentBlockFinder(TABLE_PAGES).find()
     assert (got.page, got.rule) == (2, 2)
     assert got.text.startswith(TABLE_TITLE) and "밀양시)   100%" in got.text
     assert "안내" not in got.text  # 제목 줄 앞은 넣지 않는다
@@ -1059,7 +1120,7 @@ def test_rule_2_block_runs_from_the_table_title_line_and_has_the_page_of_the_tit
 
 def test_rule_2_title_may_be_a_heading_for_the_special_and_general_supply_together():
     page = "■ 신혼부부ㆍ생애최초 특별공급 및 일반공급 지역 우선공급 기준\n\n" + TABLE_ROWS
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.rule == 2 and "100%" in got.text
 
 
@@ -1072,7 +1133,7 @@ def test_rule_2_title_may_be_a_heading_for_the_special_and_general_supply_togeth
     ],
 )
 def test_a_sentence_that_points_to_the_table_is_not_a_rule_2_title(line):
-    assert pf.resident_block(["표지", f"{line}\n{TABLE_ROWS}"]) is None
+    assert ResidentBlockFinder(["표지", f"{line}\n{TABLE_ROWS}"]).find() is None
 
 
 def test_rule_2_skips_a_title_whose_lines_have_no_percent_and_takes_the_next_title():
@@ -1083,7 +1144,7 @@ def test_rule_2_skips_a_title_whose_lines_have_no_percent_and_takes_the_next_tit
         + "\n".join(f"줄{i}" for i in range(25))
         + f"\n{TABLE_TITLE}\n{TABLE_ROWS}"
     )
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.rule == 2 and got.text.startswith(TABLE_TITLE)
 
 
@@ -1094,25 +1155,25 @@ def test_rule_2_does_not_stop_at_a_square_marker_line():
         "■ 평택시 1년 이상 계속 거주자에게 공급세대수의 30%를 우선공급하며\n"
         "  경기도 6개월 이상 거주자에게 20%를 공급하고\n"
     )
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.rule == 2 and "30%를 우선공급" in got.text and "20%를 공급" in got.text
 
 
 def test_rule_2_block_is_20_lines_from_the_title():
     page = f"{TABLE_TITLE}\n" + "\n".join(f"줄{i:02d} 100%" for i in range(30))
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     lines = got.text.split("\n")
     assert len(lines) == 20 and lines[0] == TABLE_TITLE and lines[-1] == "줄18 100%"
 
 
 def test_rule_2_block_stays_on_the_page_of_its_title():
     page = f"앞\n{TABLE_TITLE}\n줄1 100%\n줄2"
-    got = pf.resident_block([page, "다음 쪽 줄 100%"])
+    got = ResidentBlockFinder([page, "다음 쪽 줄 100%"]).find()
     assert got.text == f"{TABLE_TITLE}\n줄1 100%\n줄2"
 
 
 def test_rule_3_block_is_the_sentence_line_and_the_line_after_it():
-    got = pf.resident_block(SENTENCE_PAGES)
+    got = ResidentBlockFinder(SENTENCE_PAGES).find()
     assert (got.page, got.rule) == (2, 3)
     assert got.text == f"  {SENTENCE}\n다음 줄".strip()
     assert "앞 줄" not in got.text and "그 다음 줄" not in got.text
@@ -1123,7 +1184,7 @@ def test_rule_3_sentence_may_go_over_two_lines():
         f"{GENERAL_TITLE}\n동일 순위 내 경쟁이 있을 경우 해당 주택건설지역(밀양시)\n"
         "거주자가 우선합니다.\n끝\n"
     )
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.rule == 3 and "거주자가 우선합니다." in got.text and "끝" not in got.text
 
 
@@ -1133,36 +1194,36 @@ def test_rule_3_ignores_a_priority_sentence_for_something_other_than_residents()
         "단 경쟁이 있을 경우 익산시에 거주한 자에 우선 공급합니다.\n"
         "경쟁이 있으면 1호에게 우선 배정합니다.\n"
     )
-    assert pf.resident_block([page]) is None
+    assert ResidentBlockFinder([page]).find() is None
 
 
 def test_rule_3_ignores_sentences_before_the_general_supply_title_and_takes_the_one_after():
     early = f"■ 특별공급\n{SENTENCE.replace('울산광역시', '앞쪽시')}\n"
     late = f"{GENERAL_TITLE}\n신청자격\n{SENTENCE}\n"
-    got = pf.resident_block([early, "중간 쪽", late])
+    got = ResidentBlockFinder([early, "중간 쪽", late]).find()
     assert (got.page, got.rule) == (3, 3) and "울산광역시" in got.text and "앞쪽시" not in got.text
 
 
 def test_rule_3_ignores_a_sentence_above_the_title_on_the_same_page():
     page = f"{SENTENCE.replace('울산광역시', '앞쪽시')}\n{GENERAL_TITLE}\n{SENTENCE}\n"
-    assert "울산광역시" in pf.resident_block([page]).text
+    assert "울산광역시" in ResidentBlockFinder([page]).find().text
 
 
 def test_rule_3_finds_the_sentence_on_a_later_page_than_the_title():
-    got = pf.resident_block([GENERAL_TITLE, "다른 말", f"신청\n{SENTENCE}"])
+    got = ResidentBlockFinder([GENERAL_TITLE, "다른 말", f"신청\n{SENTENCE}"]).find()
     assert got.rule == 3 and got.page == 3
 
 
 def test_rule_3_has_no_block_without_a_general_supply_title_line():
-    assert pf.resident_block(["표지", f"신청자격\n{SENTENCE}\n"]) is None
+    assert ResidentBlockFinder(["표지", f"신청자격\n{SENTENCE}\n"]).find() is None
 
 
 def test_rule_3_uses_the_first_title_line_of_the_document():
     middle = SENTENCE.replace("울산광역시", "중간시")
     pages = [GENERAL_TITLE, f"다른 말\n{middle}", f"8. 일반공급\n{SENTENCE}"]
-    got = pf.resident_block(pages)
+    got = ResidentBlockFinder(pages).find()
     assert got.page == 2 and "중간시" in got.text  # 둘째 제목 줄 앞이라도 첫 제목 줄 아래 문장이다
-    assert pf.general_title(pages) == (1, 1)
+    assert ResidentBlockFinder(pages).find_general_title() == LinePosition(1, 1)
 
 
 @pytest.mark.parametrize(
@@ -1177,7 +1238,7 @@ def test_rule_3_uses_the_first_title_line_of_the_document():
     ],
 )
 def test_general_supply_title_line_forms(line):
-    assert pf.resident_block([f"{line}\n{SENTENCE}"]).rule == 3
+    assert ResidentBlockFinder([f"{line}\n{SENTENCE}"]).find().rule == 3
 
 
 @pytest.mark.parametrize(
@@ -1191,30 +1252,30 @@ def test_general_supply_title_line_forms(line):
     ],
 )
 def test_a_line_that_is_not_a_general_supply_title_gives_no_rule_3_block(line):
-    assert pf.resident_block([f"{line}\n{SENTENCE}"]) is None
+    assert ResidentBlockFinder([f"{line}\n{SENTENCE}"]).find() is None
 
 
 def test_a_table_of_contents_line_with_parentheses_is_not_the_title_line():
     toc = "5  일반공급 (「주택공급에 관한 규칙」 제27조) ........ 8"
     early = SENTENCE.replace("울산광역시", "앞쪽시")
     pages = ["목차\n" + toc, f"특별공급\n{early}", f"{GENERAL_TITLE}\n{SENTENCE}"]
-    got = pf.resident_block(pages)
+    got = ResidentBlockFinder(pages).find()
     assert got.page == 3 and "울산광역시" in got.text
-    assert pf.general_title(pages) == (3, 1)
+    assert ResidentBlockFinder(pages).find_general_title() == LinePosition(3, 1)
 
 
 def test_rule_3_takes_a_resident_sentence_written_as_gojuja_e_usun():
     page = "8. 일반공급\n단, 경쟁이 있을 경우 익산시 거주자에 우선 공급합니다.\n"
-    got = pf.resident_block([page])
+    got = ResidentBlockFinder([page]).find()
     assert got.rule == 3 and "거주자에 우선" in got.text
 
 
 def test_rule_1_wins_over_rule_2_and_rule_2_over_rule_3():
     one, two, three = BLOCK_PAGES, TABLE_PAGES, SENTENCE_PAGES
-    assert pf.resident_block([*three, *two, *one]).rule == 1
-    assert pf.resident_block([*three, *two]).rule == 2
-    assert pf.resident_block(three).rule == 3
-    assert pf.resident_block(["표지"]) is None
+    assert ResidentBlockFinder([*three, *two, *one]).find().rule == 1
+    assert ResidentBlockFinder([*three, *two]).find().rule == 2
+    assert ResidentBlockFinder(three).find().rule == 3
+    assert ResidentBlockFinder(["표지"]).find() is None
 
 
 # --- 거주지 값의 꼴·합·정답 검사(설계 §값의 꼴과 계산, §정답 검사에 더하는 것) ---
@@ -1231,15 +1292,15 @@ def test_rule_1_wins_over_rule_2_and_rule_2_over_rule_3():
     ],
 )
 def test_resident_normal_form_drops_zero_percent_regions(value, want):
-    assert pf.normal_form(RESIDENT, value) == want
+    assert normalize_pdf_value(RESIDENT, value) == want
 
 
 def test_zero_percent_is_kept_for_the_other_percent_fields():
-    assert pf.normal_form(INCOME, "0% (맞벌이 120%)") == "0/120"
+    assert normalize_pdf_value(INCOME, "0% (맞벌이 120%)") == "0/120"
 
 
 def test_an_old_form_label_and_the_new_form_value_compare_equal():
-    assert pf.cell_state(RESIDENT, "제주특별자치도 100% / 기타지역 0%", "해당지역 100%") == pf.RIGHT
+    assert judge_pdf_cell(RESIDENT, "제주특별자치도 100% / 기타지역 0%", "해당지역 100%") == RIGHT
 
 
 @pytest.mark.parametrize(
@@ -1255,7 +1316,7 @@ def test_an_old_form_label_and_the_new_form_value_compare_equal():
     ],
 )
 def test_percent_sum_is_not_100_is_recognised(value, want):
-    assert pf.sum_is_not_100(value) is want
+    assert is_percent_sum_off(value) is want
 
 
 BLOCK_PAGES = [
@@ -1269,7 +1330,8 @@ NO_BLOCK_PAGES = ["표지", "<표2> 지역우선 공급기준 해당지역 100% 
 
 def resident_problems(value, quote, page, pages, note=None):
     raw = cell(value, quote, page, note)
-    return pf._problems(RESIDENT, raw, pages)
+    block = ResidentBlockFinder(pages).find()
+    return tuple(find_label_problems(RESIDENT, QuotedValue(**raw), pages, block))
 
 
 def test_a_resident_cell_read_inside_the_block_has_no_problem():
@@ -1280,8 +1342,8 @@ def test_a_resident_cell_read_inside_the_block_has_no_problem():
 def test_a_resident_quote_outside_the_block_is_flagged_even_if_it_is_on_its_page():
     # 2쪽에는 있는 문장이지만 일반공급 ①지역 묶음(3쪽) 밖이다
     got = resident_problems("해당지역 50%", "해당 시·도 거주자 50%", 2, BLOCK_PAGES)
-    assert pf.QUOTE_OUTSIDE_BLOCK in got
-    assert pf.QUOTE_NOT_ON_PAGE not in got
+    assert QUOTE_OUTSIDE_BLOCK in got
+    assert QUOTE_NOT_ON_PAGE not in got
 
 
 @pytest.mark.parametrize(
@@ -1294,13 +1356,13 @@ def test_a_resident_quote_outside_the_block_is_flagged_even_if_it_is_on_its_page
 )
 def test_a_value_that_is_not_in_the_table_form_is_flagged(value):
     got = resident_problems(value, "해당지역 거주자(수원시)", 3, BLOCK_PAGES)
-    assert pf.BAD_SHAPE in got
+    assert BAD_SHAPE in got
 
 
 def test_a_percent_sum_other_than_100_is_flagged_on_a_label():
     value = "해당 50% / 서울 50% / 기타 50%"
     got = resident_problems(value, "해당지역 거주자(수원시)", 3, BLOCK_PAGES)
-    assert pf.SUM_NOT_100 in got
+    assert SUM_NOT_100 in got
 
 
 @pytest.mark.parametrize(
@@ -1314,12 +1376,12 @@ def test_a_percent_sum_other_than_100_is_flagged_on_a_label():
 )
 def test_without_a_block_the_note_says_which_of_rule_2_or_3_it_was_read_from(note, flagged):
     got = resident_problems("해당지역 100%", "해당지역 거주자 우선", 2, NO_BLOCK_PAGES, note)
-    assert (pf.NO_RULE_NOTE in got) is flagged
+    assert (NO_RULE_NOTE in got) is flagged
 
 
 def test_the_block_checks_do_not_apply_to_the_other_fields():
     raw = cell("3년", "전매제한 3년", 2)
-    assert pf._problems(RESALE, raw, ["표지", "전매제한 3년"]) == ()
+    assert find_label_problems(RESALE, QuotedValue(**raw), ["표지", "전매제한 3년"], None) == []
 
 
 def test_load_without_a_split_picks_the_old_50_for_tune_and_30_new_ones_outside_them_for_test(
@@ -1327,9 +1389,9 @@ def test_load_without_a_split_picks_the_old_50_for_tune_and_30_new_ones_outside_
 ):
     # 운영 경로: split을 안 주면 eligible 목록에서 코드가 직접 뽑는다(다른 테스트는 split을 넘긴다)
     eligible = [f"N{i:03d}" for i in range(90)]
-    monkeypatch.setattr(pf, "pdf_pages", lambda path: ["쪽"])
-    first = pf.pick(eligible)
-    second = pf.pick_resident(eligible, [*first.tune, *first.test])
+    monkeypatch.setattr(labels_module, "read_pages", lambda path: ["쪽"])
+    first = pick_notices(eligible)
+    second = pick_resident_notices(eligible, [*first.tune, *first.test])
     assert len(first.tune) + len(first.test) == 50 and len(second.test) == 30
     assert not set(second.test) & {*first.tune, *first.test}
 
@@ -1343,13 +1405,15 @@ def test_load_without_a_split_picks_the_old_50_for_tune_and_30_new_ones_outside_
         {
             "tune": first.tune,
             "test": first.test,
-            "cells": {p: {f: null() for f in pf.PDF_FIELDS} for p in [*first.tune, *first.test]},
+            "cells": {p: {f: null() for f in PDF_FIELDS} for p in [*first.tune, *first.test]},
         },
     )
     test_file = write(
         "test.json", {"test": second.test, "cells": {p: {RESIDENT: null()} for p in second.test}}
     )
-    _, split, _, cells = pf._load(tmp_path, tune_file, "tune", None, None, eligible)
-    assert split == first and len(cells) == 150
-    _, split, _, cells = pf._load(tmp_path, test_file, "test", None, None, eligible)
-    assert split == second and len(cells) == 30 and {c.field for c in cells} == {RESIDENT}
+    got = load_label_file(tmp_path, tune_file, TUNE_SET, readable_pbnos=eligible)
+    cells = got.cells
+    assert got.split == first and len(cells) == 150
+    got = load_label_file(tmp_path, test_file, TEST_SET, readable_pbnos=eligible)
+    cells = got.cells
+    assert got.split == second and len(cells) == 30 and {c.field for c in cells} == {RESIDENT}
