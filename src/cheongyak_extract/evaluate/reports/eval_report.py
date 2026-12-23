@@ -252,14 +252,14 @@ class TextModeReport:
         )
 
 
-def _pick_docs_with_rules(docs: list[Doc]) -> list[Doc]:
-    """A·B·C안 결과가 있는 것만 고른다."""
-    return [doc for doc in docs if doc.results_by_rule]
-
-
 def _count_cells_with_rule(docs: list[Doc], rule: str, fields: tuple[str, ...]) -> CellCounts:
     """rule안을 걸었을 때의 칸 수. 안 결과가 없는 공고는 뺀다."""
     return count_cells([doc.with_rule(rule) for doc in _pick_docs_with_rules(docs)], fields)
+
+
+def _pick_docs_with_rules(docs: list[Doc]) -> list[Doc]:
+    """A·B·C안 결과가 있는 것만 고른다."""
+    return [doc for doc in docs if doc.results_by_rule]
 
 
 def _format_state_shares(counts: CellCounts) -> tuple[object, ...]:
