@@ -6,13 +6,14 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
-from cheongyak_extract import compare
 from cheongyak_extract.constants import FIELDS, PDF_FIELDS
+from cheongyak_extract.evaluate.normalize import normalize
+from cheongyak_extract.evaluate.regex_cells import judge_regex_cells
+from cheongyak_extract.evaluate.reports.committed_reports import parse_extract_new_report
+from cheongyak_extract.evaluate.truth import parse_truth
 from cheongyak_extract.extract.grounding import is_grounded
-from cheongyak_extract.normalize import normalize
 from cheongyak_extract.pdf_text import read_pages as pages
-from cheongyak_extract.report import _cell
-from cheongyak_extract.truth import parse_truth
+from cheongyak_extract.utils.markdown import format_cell as _cell
 
 CAUSES = ("표기 차이", "정정", "다른 값", "PDF에 없음")  # 같지 않은 칸의 원인. note 첫머리에 적는다
 NO_CAUSE = "원인 미기재"
@@ -401,7 +402,7 @@ def _load(
     texts = {p: pages(raw_dir / p / "notice.pdf") for p in pbnos}
     cells = check_cells(labels, truths, texts, expected=expected)
     md = extract_new.read_text(encoding="utf-8")
-    wrong = compare.parse_llm_new(md).wrong_cells
+    wrong = parse_extract_new_report(md).wrong_cells
     values = llm_values(md)
     if set(values) != wrong:
         raise ValueError(
@@ -423,7 +424,8 @@ def run_check(
     요청은 없다. 정규식 결과는 data/raw/의 PDF 텍스트로 다시 뽑는다.
     """
     cells, _, values = _load(pbnos, raw_dir, labels_path, extract_new, expected)
-    regex, skipped = compare.regex_cells(pbnos, raw_dir)
+    result = judge_regex_cells(pbnos, raw_dir)
+    regex, skipped = result.cells, [(s.pbno, s.reason) for s in result.skipped]
     if skipped:  # 건너뛴 공고의 칸이 말없이 빠지면 합계 줄이 실제보다 작게 나온다
         raise ValueError(f"정규식이 건너뛴 공고가 있다: {skipped}")
     regex_wrong = {(c.pbno, c.field): c.value for c in regex if c.state == "wrong"}

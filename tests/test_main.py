@@ -2,8 +2,9 @@ import pytest
 
 from cheongyak_extract import __main__ as cli
 from cheongyak_extract.collect.notice_fetcher import FetchResult, NoticeFetcher
-from cheongyak_extract.pipeline import Result
-from cheongyak_extract.report import FieldMetrics
+from cheongyak_extract.evaluate.metrics import FieldMetrics
+from cheongyak_extract.evaluate.pipeline import EvalPipeline, EvalResult
+from cheongyak_extract.models import SkippedNotice
 from cheongyak_extract.truth_check import Checked
 
 ASK = object()
@@ -24,34 +25,34 @@ def fake_llm(monkeypatch):
 
 def fake_run(with_truth: int, processed: int = 3):
     row = FieldMetrics("f", with_truth, 0.0, 1.0, 0, 0, None)
-    return lambda *a, **k: Result([row], processed, [])
+    return lambda *a, **k: EvalResult([row], processed, [])
 
 
 def test_exit_0_when_all_processed_and_every_field_has_truth(monkeypatch):
-    monkeypatch.setattr(cli, "run", fake_run(3))
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", fake_run(3))
     assert cli.main(["run", "--n", "3"]) == 0
 
 
 def test_exit_1_when_fewer_announcements_processed(monkeypatch):
-    monkeypatch.setattr(cli, "run", fake_run(3, processed=2))
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", fake_run(3, processed=2))
     assert cli.main(["run", "--n", "3"]) == 1
 
 
 def test_exit_1_when_a_field_has_no_truth(monkeypatch):
-    monkeypatch.setattr(cli, "run", fake_run(0))
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", fake_run(0))
     assert cli.main(["run", "--n", "3"]) == 1
 
 
 def test_run_passes_n_default_paths_and_llm_ask(monkeypatch, fake_llm):
     calls = []
 
-    def spy(*args, **kwargs):
-        calls.append(args)
-        return Result([FieldMetrics("f", 3, 0.0, 1.0, 0, 0, None)], 5, [])
+    def spy(pipeline, count, client):
+        calls.append((count, pipeline.raw_dir, pipeline.report_path, pipeline.ask))
+        return EvalResult([FieldMetrics("f", 3, 0.0, 1.0, 0, 0, None)], 5, [])
 
-    monkeypatch.setattr(cli, "run", spy)
+    monkeypatch.setattr(EvalPipeline, "evaluate_latest_notices", spy)
     assert cli.main(["run", "--n", "5"]) == 0
-    n, _client, raw_dir, report_path, ask = calls[0]
+    n, raw_dir, report_path, ask = calls[0]
     assert (n, str(raw_dir), str(report_path), ask) == (5, "data/raw", "reports/run.md", ASK)
     assert fake_llm == [("m-env", "data/llm")]
 
@@ -59,14 +60,15 @@ def test_run_passes_n_default_paths_and_llm_ask(monkeypatch, fake_llm):
 def test_eval_reads_only_the_given_notices_offline(monkeypatch):
     calls = []
 
-    def spy(pbnos, raw_dir, ask, report_path, sort=True, modes=("T0",)):
-        calls.append((pbnos, str(raw_dir), ask, str(report_path), sort, modes))
-        return Result([], len(pbnos), [])
+    def spy(pipeline, pbnos, sort=True, modes=("T0",)):
+        paths = (str(pipeline.raw_dir), pipeline.ask, str(pipeline.report_path))
+        calls.append((pbnos, *paths, sort, modes))
+        return EvalResult([], len(pbnos), [])
 
     def no_network():
         raise AssertionError("eval은 청약홈에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "evaluate", spy)
+    monkeypatch.setattr(EvalPipeline, "evaluate_saved_notices", spy)
     monkeypatch.setattr(cli, "open_client", no_network)
     args = ["eval", "--pbno", "2026000518", "2026000530", "--out", "reports/x.md"]
     assert cli.main(args) == 0
@@ -78,7 +80,9 @@ def test_eval_reads_only_the_given_notices_offline(monkeypatch):
 def test_eval_text_option_picks_the_text_modes(monkeypatch):
     calls = []
     monkeypatch.setattr(
-        cli, "evaluate", lambda *a, **k: calls.append(k.get("modes")) or Result([], 1, [])
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda *a, **k: calls.append(k.get("modes")) or EvalResult([], 1, []),
     )
     args = ["eval", "--pbno", "A", "--out", "x.md"]
     cli.main([*args, "--text", "T0", "T1"])
@@ -90,24 +94,38 @@ def test_eval_text_option_picks_the_text_modes(monkeypatch):
 
 def test_eval_exit_code_counts_one_result_per_notice_and_text_mode(monkeypatch):
     args = ["eval", "--pbno", "A", "--out", "x.md", "--text", "T0", "T1"]
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 2, []))
+    monkeypatch.setattr(
+        EvalPipeline, "evaluate_saved_notices", lambda *a, **k: EvalResult([], 2, [])
+    )
     assert cli.main(args) == 0
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 1, [("A", "T1: 건너뜀")]))
+    monkeypatch.setattr(
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda *a, **k: EvalResult([], 1, [SkippedNotice("A", "T1: 건너뜀")]),
+    )
     assert cli.main(args) == 1
     # 같은 방식을 두 번 주면 한 번으로 센다
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 1, []))
+    monkeypatch.setattr(
+        EvalPipeline, "evaluate_saved_notices", lambda *a, **k: EvalResult([], 1, [])
+    )
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md", "--text", "T0", "T0"]) == 0
 
 
 def test_eval_exits_1_when_some_notice_was_skipped(monkeypatch):
-    monkeypatch.setattr(cli, "evaluate", lambda *a, **k: Result([], 1, [("B", "notice.pdf 없음")]))
+    monkeypatch.setattr(
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda *a, **k: EvalResult([], 1, [SkippedNotice("B", "notice.pdf 없음")]),
+    )
     assert cli.main(["eval", "--pbno", "A", "B", "--out", "x.md"]) == 1
 
 
 def test_eval_extractor_defaults_to_llm(monkeypatch, fake_llm):
     calls = []
     monkeypatch.setattr(
-        cli, "evaluate", lambda pbnos, raw, ask, *a, **k: calls.append(ask) or Result([], 1, [])
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda pipeline, *a, **k: calls.append(pipeline.ask) or EvalResult([], 1, []),
     )
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md"]) == 0
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md", "--extractor", "llm"]) == 0
@@ -119,7 +137,9 @@ def test_eval_regex_makes_no_llm_client_and_needs_no_api_key(monkeypatch, fake_l
     calls = []
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(
-        cli, "evaluate", lambda pbnos, raw, ask, *a, **k: calls.append(ask) or Result([], 1, [])
+        EvalPipeline,
+        "evaluate_saved_notices",
+        lambda pipeline, *a, **k: calls.append(pipeline.ask) or EvalResult([], 1, []),
     )
     monkeypatch.setattr(cli, "read_model_name", lambda: pytest.fail("모델을 읽지 않는다"))
     assert cli.main(["eval", "--pbno", "A", "--out", "x.md", "--extractor", "regex"]) == 0

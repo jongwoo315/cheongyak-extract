@@ -4,17 +4,17 @@ from pathlib import Path
 
 from cheongyak_extract.collect.notice_fetcher import NoticeFetcher, open_client
 from cheongyak_extract.collect.raw_check import check_raw_dir
-from cheongyak_extract.compare import parse_pbnos
 from cheongyak_extract.constants import TEXT_MODES
+from cheongyak_extract.evaluate.pipeline import EvalPipeline
+from cheongyak_extract.evaluate.reports.committed_reports import parse_pbnos
+from cheongyak_extract.evaluate.reports.normalize_effect import measure_normalize_effect
 from cheongyak_extract.extract.llm_ask import LlmAsk, read_model_name
-from cheongyak_extract.measure import measure_normalize
 from cheongyak_extract.pdf_fields import (
     RESIDENT_BLOCK_SET,
     TWO_FIELD_SET,
     check_pdf_labels,
     evaluate_pdf,
 )
-from cheongyak_extract.pipeline import evaluate, run
 from cheongyak_extract.resident_bound import report as resident_bound_report
 from cheongyak_extract.resident_bound import snapshot
 from cheongyak_extract.truth_check import missing_material, run_check, run_judge
@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "measure-normalize":
-        measure_normalize(
+        measure_normalize_effect(
             RAW_DIR, Path("tests/fixtures/pdf_forms.json"), Path("reports/normalize.md")
         )
         return 0
@@ -207,17 +207,19 @@ def main(argv: list[str] | None = None) -> int:
         # regex면 OpenAI 클라이언트를 만들지 않는다. 키가 없어도 돈다
         ask = LlmAsk(read_model_name(), LLM_CACHE) if args.extractor == "llm" else None
         modes = tuple(dict.fromkeys(args.text))
-        result = evaluate(args.pbno, RAW_DIR, ask, args.out, sort=not args.no_sort, modes=modes)
-        return 0 if result.processed == len(args.pbno) * len(modes) else 1
+        result = EvalPipeline(RAW_DIR, args.out, ask).evaluate_saved_notices(
+            args.pbno, sort=not args.no_sort, modes=modes
+        )
+        return 0 if result.processed_count == len(args.pbno) * len(modes) else 1
 
     ask = LlmAsk(read_model_name(), LLM_CACHE)
     with open_client() as client:
-        result = run(args.n, client, RAW_DIR, args.out, ask)
+        result = EvalPipeline(RAW_DIR, args.out, ask).evaluate_latest_notices(args.n, client)
     # 정답 있음이 0이면 정확도·빈 칸이 `—`로 나와 추출 결과를 읽을 수 없다. 통과로 치지 않는다.
     no_truth = [m.field for m in result.metrics if m.with_truth == 0]
     if no_truth:
         print(f"정답 있음이 0인 필드: {', '.join(no_truth)}", file=sys.stderr)
-    return 0 if result.processed == args.n and not no_truth else 1
+    return 0 if result.processed_count == args.n and not no_truth else 1
 
 
 if __name__ == "__main__":

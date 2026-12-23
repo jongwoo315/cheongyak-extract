@@ -20,7 +20,7 @@ from cheongyak_extract.extract.grounding import is_grounded
 from cheongyak_extract.models import Ask, Extraction
 from cheongyak_extract.pdf_text import has_text
 from cheongyak_extract.pdf_text import read_pages as pdf_pages
-from cheongyak_extract.report import _table
+from cheongyak_extract.utils.markdown import render_table as _table
 from cheongyak_extract.utils.text import is_blank, remove_whitespace
 
 NOTICES, TUNE = 50, 20  # 공고 50건 중 앞 20건이 다듬는 공고, 나머지 30건이 재는 공고

@@ -24,6 +24,12 @@ def format_cell(value: object) -> str:
     return text.replace("\n", " ⏎ ").replace("|", "\\|")
 
 
-def format_count_share(count: int, total: int) -> str:
-    """`75 (85.2%)`처럼 개수와 비율을 쓴다. total이 0이면 비율은 `—`다."""
-    return f"{count} ({count / total:.1%})" if total else f"{count} (—)"
+def format_count_share(count: int, total: int, decimals: int = 1) -> str:
+    """`75 (85.2%)`처럼 개수와 비율을 쓴다.
+
+    Args:
+        count: 개수.
+        total: 비율의 분모. 0이면 비율은 `—`로 쓴다.
+        decimals: 비율의 소수점 아래 자릿수.
+    """
+    return f"{count} ({count / total:.{decimals}%})" if total else f"{count} (—)"

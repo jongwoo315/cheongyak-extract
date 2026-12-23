@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cheongyak_extract import pdf_fields as pf
 from cheongyak_extract.pdf_text import read_pages as pdf_pages
-from cheongyak_extract.report import _table
+from cheongyak_extract.utils.markdown import render_table as _table
 
 
 def _text_lines(text: str) -> int:
