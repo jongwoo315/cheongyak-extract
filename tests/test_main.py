@@ -239,7 +239,7 @@ def test_check_truth_command_makes_no_client_and_passes_paths(monkeypatch):
     monkeypatch.setattr(cli, "open_client", no_network)
     monkeypatch.setattr(cli, "LlmAsk", no_network)
     monkeypatch.setattr(
-        cli, "_new_pbnos", lambda: ["2026000001", "2026000002"]
+        cli, "_read_test_pbnos", lambda: ["2026000001", "2026000002"]
     )  # reports/extract-new.md 맨 위 목록
     assert cli.main(["check-truth"]) == 0
     assert calls == [
@@ -260,7 +260,7 @@ def test_check_truth_exits_1_with_a_message_when_it_cannot_compare(monkeypatch, 
     def boom(*a, **k):
         raise error
 
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
     monkeypatch.setattr(SourceChecker, "check_truth", boom)
     assert cli.main(["check-truth"]) == 1
     assert "대조할 수 없다" in capsys.readouterr().err
@@ -270,7 +270,7 @@ def test_check_truth_exits_1_when_a_quote_is_not_found(monkeypatch, capsys):
     from cheongyak_extract.source_check.truth_cells import TruthCell
 
     ungrounded = TruthCell("2026000001", "공급규모", "100", "100", 2, "없는 문장", None, True, True)
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
     monkeypatch.setattr(
         SourceChecker, "check_truth", lambda *a, **k: TruthCheckResult([ungrounded], [], [])
     )
@@ -400,7 +400,7 @@ def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, caps
     monkeypatch.setattr(SourceChecker, "judge_sources", spy)
     monkeypatch.setattr(cli, "open_client", no_network)
     monkeypatch.setattr(cli, "LlmAsk", no_network)
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001", "2026000002"])
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001", "2026000002"])
     assert cli.main(["judge-source"]) == 0
     assert calls == [
         (
@@ -419,7 +419,7 @@ def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, caps
 
 
 def test_judge_source_prints_the_dropped_cell_count(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
     dropped = [JudgeRow("2026000443", "공급위치", None, None, None, None, None)] * 3
     monkeypatch.setattr(
         SourceChecker, "judge_sources", lambda *a: judged(total=160, dropped=dropped)
@@ -430,7 +430,7 @@ def test_judge_source_prints_the_dropped_cell_count(monkeypatch, capsys):
 
 def test_judge_source_passes_the_out_path(monkeypatch):
     seen = []
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
     monkeypatch.setattr(
         SourceChecker, "judge_sources", lambda *a: seen.append(str(a[-1])) or judged()
     )
@@ -445,14 +445,14 @@ def test_judge_source_exits_1_with_a_message_when_it_cannot_judge(monkeypatch, c
     def boom(*a, **k):
         raise error
 
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
     monkeypatch.setattr(SourceChecker, "judge_sources", boom)
     assert cli.main(["judge-source"]) == 1
     assert "판정 파일을 만들 수 없다" in capsys.readouterr().err
 
 
 def test_judge_source_exits_1_when_a_quote_is_not_found(monkeypatch):
-    monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001"])
+    monkeypatch.setattr(cli, "_read_test_pbnos", lambda: ["2026000001"])
     monkeypatch.setattr(
         SourceChecker,
         "judge_sources",
