@@ -1,18 +1,20 @@
+from dataclasses import astuple
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
 import pytest
 
-from cheongyak_extract.errors import BadPdf, Skipped
-from cheongyak_extract.fetch import (
-    download,
-    fetch_notices,
-    filename_from_disposition,
-    list_url,
-    parse_list,
-    pdf_links,
+from cheongyak_extract.collect.listing import (
+    ListedNotice,
+    build_list_url,
+    find_attachment_urls,
+    parse_attachment_filename,
+    parse_notice_list,
 )
+from cheongyak_extract.collect.notice_fetcher import NoticeFetcher
+from cheongyak_extract.errors import BadPdf, Skipped
+from cheongyak_extract.models import SkippedNotice
 from pdfs import TRUNCATED_PDF, make_pdf
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -22,30 +24,34 @@ PDF_URL = (
 )
 
 
+def _fetcher(client, raw_dir, pause=lambda s: None):
+    return NoticeFetcher(client, raw_dir, pause)
+
+
 def test_parse_list_reads_three_attrs_per_row():
-    rows = parse_list((FIXTURES / "list.html").read_text(encoding="utf-8"))
+    rows = parse_notice_list((FIXTURES / "list.html").read_text(encoding="utf-8"))
     assert len(rows) == 3
-    assert rows[0] == ("2026000532", "2026000532", "계양신도시 카이브 유보라(AC4BL)")
+    assert astuple(rows[0]) == ("2026000532", "2026000532", "계양신도시 카이브 유보라(AC4BL)")
 
 
 def test_pdf_links_returns_absolute_urls():
     html = (FIXTURES / "detail.html").read_text(encoding="utf-8")
-    assert pdf_links(html) == [PDF_URL]
+    assert find_attachment_urls(html) == [PDF_URL]
 
 
 def test_filename_from_disposition_decodes_url_encoding():
     header = f'attachment; filename="2026000532 {quote("계양신도시")}.pdf"'
-    assert filename_from_disposition(header) == "2026000532 계양신도시.pdf"
+    assert parse_attachment_filename(header) == "2026000532 계양신도시.pdf"
 
 
 def test_filename_from_disposition_decodes_rfc5987_form():
     header = f"attachment; filename*=UTF-8''{quote('2026000518 공고문.pdf')}"
-    assert filename_from_disposition(header) == "2026000518 공고문.pdf"
+    assert parse_attachment_filename(header) == "2026000518 공고문.pdf"
 
 
 def test_filename_from_disposition_missing_returns_none():
-    assert filename_from_disposition(None) is None
-    assert filename_from_disposition("attachment") is None
+    assert parse_attachment_filename(None) is None
+    assert parse_attachment_filename("attachment") is None
 
 
 def _transport(pdf_name: str = "공고문.pdf", pdf_bytes: bytes | None = None):
@@ -72,7 +78,9 @@ def _transport(pdf_name: str = "공고문.pdf", pdf_bytes: bytes | None = None):
 
 def test_download_writes_detail_and_pdf(tmp_path):
     with httpx.Client(transport=_transport()) as client:
-        out = download(client, "2026000532", "2026000532", "계양", tmp_path, pause=lambda s: None)
+        out = _fetcher(client, tmp_path).download_notice(
+            ListedNotice("2026000532", "2026000532", "계양")
+        )
     assert out == tmp_path / "2026000532"
     assert (out / "detail.html").read_text(encoding="utf-8").count("<table") == 6
     assert (out / "notice.pdf").read_bytes() == make_pdf()
@@ -81,7 +89,9 @@ def test_download_writes_detail_and_pdf(tmp_path):
 def test_download_skips_non_pdf_attachment(tmp_path):
     with httpx.Client(transport=_transport(pdf_name="공고문.hwp", pdf_bytes=b"HWP 5.0")) as client:
         with pytest.raises(Skipped, match="PDF"):
-            download(client, "2026000532", "2026000532", "계양", tmp_path, pause=lambda s: None)
+            _fetcher(client, tmp_path).download_notice(
+                ListedNotice("2026000532", "2026000532", "계양")
+            )
 
 
 def test_download_skips_when_detail_has_no_pdf_link(tmp_path):
@@ -90,7 +100,9 @@ def test_download_skips_when_detail_has_no_pdf_link(tmp_path):
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(Skipped, match="링크 없음"):
-            download(client, "2026000532", "2026000532", "계양", tmp_path, pause=lambda s: None)
+            _fetcher(client, tmp_path).download_notice(
+                ListedNotice("2026000532", "2026000532", "계양")
+            )
 
 
 def test_download_tries_next_link_when_first_is_not_pdf(tmp_path):
@@ -107,7 +119,7 @@ def test_download_tries_next_link_when_first_is_not_pdf(tmp_path):
         return httpx.Response(200, content=content, headers={"content-disposition": disposition})
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        out = download(client, "1", "1", "x", tmp_path, pause=lambda s: None)
+        out = _fetcher(client, tmp_path).download_notice(ListedNotice("1", "1", "x"))
     assert (out / "notice.pdf").read_bytes() == make_pdf("b.pdf")
 
 
@@ -155,7 +167,7 @@ def _fetch(tmp_path, pages, start_page=2, n=2, **site):
     transport, seen = _site(pages, **site)
     sleeps = []
     with httpx.Client(transport=transport) as client:
-        result = fetch_notices(client, tmp_path, start_page, n, pause=sleeps.append)
+        result = _fetcher(client, tmp_path, pause=sleeps.append).fetch_notices(start_page, n)
     return result, seen, sleeps
 
 
@@ -185,7 +197,7 @@ def test_fetch_notices_skips_notices_that_already_have_a_pdf_and_2026000531(tmp_
 def test_fetch_notices_does_not_count_notices_without_a_pdf(tmp_path):
     result, _, _ = _fetch(tmp_path, {2: ["B", "C", "D"]}, no_pdf=("B",))
     assert result.fetched == ["C", "D"]
-    assert result.skipped == [("B", "상세에 공고문 링크 없음")]
+    assert result.skipped == [SkippedNotice("B", "상세에 공고문 링크 없음")]
 
 
 def test_fetch_notices_ends_when_the_list_runs_out(tmp_path):
@@ -223,8 +235,8 @@ def test_fetch_notices_does_not_stop_on_other_http_errors_however_many(tmp_path)
     result, _, _ = _fetch(tmp_path, pages, n=5, status={"B": 500, "C": 500, "D": 500, "E": 500})
     assert result.fetched == ["F"]
     assert result.stopped == "목록 끝"
-    assert [p for p, _ in result.skipped] == ["B", "C", "D", "E"]
-    assert all("500" in why for _, why in result.skipped)
+    assert [skip.pbno for skip in result.skipped] == ["B", "C", "D", "E"]
+    assert all("500" in skip.reason for skip in result.skipped)
 
 
 def test_fetch_notices_counts_only_consecutive_blocks_so_another_error_resets_the_count(tmp_path):
@@ -243,7 +255,7 @@ def test_fetch_notices_counts_a_blocked_list_page_and_stops_after_three(tmp_path
         return httpx.Response(429)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        result = fetch_notices(client, tmp_path, 2, 5, pause=lambda s: None)
+        result = _fetcher(client, tmp_path, pause=lambda s: None).fetch_notices(2, 5)
     assert len(attempts) == 3
     assert result.fetched == [] and result.stopped == "429 3번 연속"
 
@@ -253,12 +265,12 @@ def test_fetch_notices_stops_on_a_list_page_error_that_is_not_a_block(tmp_path):
         return httpx.Response(500)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        result = fetch_notices(client, tmp_path, 2, 5, pause=lambda s: None)
+        result = _fetcher(client, tmp_path, pause=lambda s: None).fetch_notices(2, 5)
     assert result.fetched == [] and "목록 2쪽 요청 실패" in result.stopped
 
 
 def test_list_url_takes_the_page_index():
-    assert list_url(2).endswith("selectAPTLttotPblancListView.do?pageIndex=2")
+    assert build_list_url(2).endswith("selectAPTLttotPblancListView.do?pageIndex=2")
 
 
 def test_fetch_notices_names_the_exception_type_because_a_timeout_has_an_empty_message(tmp_path):
@@ -266,7 +278,7 @@ def test_fetch_notices_names_the_exception_type_because_a_timeout_has_an_empty_m
         raise httpx.ReadTimeout("", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        result = fetch_notices(client, tmp_path, 2, 5, pause=lambda s: None)
+        result = _fetcher(client, tmp_path, pause=lambda s: None).fetch_notices(2, 5)
     assert "ReadTimeout" in result.stopped
 
 
@@ -289,7 +301,7 @@ def test_fetch_notices_a_timeout_between_blocks_resets_the_block_count(tmp_path)
     status = {"B": 403, "C": 403, "D": "timeout", "E": 403, "F": 403}
     result, _, _ = _fetch(tmp_path, pages, n=5, status=status)
     assert result.stopped == "목록 끝"  # 403이 둘, 시간 초과, 403이 둘: 3번 연속이 아니다
-    assert [p for p, _ in result.skipped] == ["B", "C", "D", "E", "F"]
+    assert [skip.pbno for skip in result.skipped] == ["B", "C", "D", "E", "F"]
 
 
 # --- 잘린 PDF를 남기지 않는다 ---
@@ -298,7 +310,9 @@ def test_fetch_notices_a_timeout_between_blocks_resets_the_block_count(tmp_path)
 def test_download_does_not_leave_a_truncated_pdf_or_a_part_file(tmp_path):
     with httpx.Client(transport=_transport(pdf_bytes=TRUNCATED_PDF)) as client:
         with pytest.raises(BadPdf, match="열리지 않는 PDF"):
-            download(client, "2026000532", "2026000532", "계양", tmp_path, pause=lambda s: None)
+            _fetcher(client, tmp_path).download_notice(
+                ListedNotice("2026000532", "2026000532", "계양")
+            )
     out = tmp_path / "2026000532"
     assert not (out / "notice.pdf").exists()
     assert not (out / "notice.pdf.part").exists()
@@ -319,10 +333,10 @@ def test_a_notice_whose_pdf_does_not_open_counts_as_skipped_not_fetched(tmp_path
         )
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        result = fetch_notices(client, tmp_path, 1, 1, pause=lambda s: None)
+        result = _fetcher(client, tmp_path, pause=lambda s: None).fetch_notices(1, 1)
     assert result.fetched == ["C"]
-    assert [p for p, _ in result.skipped] == ["B"]
-    assert "열리지 않는 PDF" in result.skipped[0][1]
+    assert [skip.pbno for skip in result.skipped] == ["B"]
+    assert "열리지 않는 PDF" in result.skipped[0].reason
     assert not (tmp_path / "B" / "notice.pdf").exists()
 
 
@@ -345,14 +359,18 @@ def test_download_accepts_a_body_that_starts_with_pdf_magic_without_content_disp
         return httpx.Response(200, content=make_pdf())  # content-disposition 없음
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        out = download(client, "2026000532", "2026000532", "계양", tmp_path, pause=lambda s: None)
+        out = _fetcher(client, tmp_path).download_notice(
+            ListedNotice("2026000532", "2026000532", "계양")
+        )
     assert (out / "notice.pdf").read_bytes() == make_pdf()
 
 
 def test_download_still_skips_when_neither_the_name_nor_the_body_says_pdf(tmp_path):
     with httpx.Client(transport=_transport(pdf_name="a.hwp", pdf_bytes=b"HWP 5.0")) as client:
         with pytest.raises(Skipped, match="PDF가 아님"):
-            download(client, "2026000532", "2026000532", "계양", tmp_path, pause=lambda s: None)
+            _fetcher(client, tmp_path).download_notice(
+                ListedNotice("2026000532", "2026000532", "계양")
+            )
 
 
 # --- 일시 오류는 두 번까지 다시 시도한다(5초, 15초 쉰 뒤) ---
@@ -389,7 +407,7 @@ def _flaky_fetch(tmp_path, fail, n=1):
     transport, requests = _flaky_site(fail)
     sleeps = []
     with httpx.Client(transport=transport) as client:
-        result = fetch_notices(client, tmp_path, 2, n, pause=sleeps.append)
+        result = _fetcher(client, tmp_path, pause=sleeps.append).fetch_notices(2, n)
     return result, requests, sleeps
 
 
@@ -411,7 +429,7 @@ def test_a_timeout_or_dropped_connection_is_retried(tmp_path, exc):
 def test_three_500s_in_a_row_skip_that_notice_after_two_retries(tmp_path):
     result, requests, _ = _flaky_fetch(tmp_path, {"detail": [500, 500, 500]})
     assert result.fetched == []
-    assert [p for p, _ in result.skipped] == ["B"] and "500" in result.skipped[0][1]
+    assert [skip.pbno for skip in result.skipped] == ["B"] and "500" in result.skipped[0].reason
     assert result.retries == {"detail": 2}
     assert requests.count("detail") == 3  # 세 번째 실패 뒤 더 보내지 않는다
 
@@ -419,7 +437,7 @@ def test_three_500s_in_a_row_skip_that_notice_after_two_retries(tmp_path):
 @pytest.mark.parametrize("code", [403, 429])
 def test_blocks_are_not_retried(tmp_path, code):
     result, requests, _ = _flaky_fetch(tmp_path, {"detail": [code]})
-    assert result.skipped and f"{code}" in result.skipped[0][1]
+    assert result.skipped and f"{code}" in result.skipped[0].reason
     assert result.retries == {}
     assert requests.count("detail") == 1
 
@@ -438,7 +456,7 @@ def test_retries_are_counted_per_request_kind(tmp_path):
 def test_download_without_a_counter_still_retries(tmp_path):
     transport, requests = _flaky_site({"detail": [500]})
     with httpx.Client(transport=transport) as client:
-        out = download(client, "B", "B", "x", tmp_path, pause=lambda s: None)
+        out = _fetcher(client, tmp_path).download_notice(ListedNotice("B", "B", "x"))
     assert (out / "notice.pdf").exists() and requests.count("detail") == 2
 
 
@@ -447,6 +465,8 @@ def test_download_rejects_an_html_error_page_served_with_a_pdf_file_name(tmp_pat
     html = "<html><body>오류</body></html>".encode()
     with httpx.Client(transport=_transport(pdf_bytes=html)) as client:
         with pytest.raises(BadPdf, match="열리지 않는 PDF"):
-            download(client, "2026000532", "2026000532", "계양", tmp_path, pause=lambda s: None)
+            _fetcher(client, tmp_path).download_notice(
+                ListedNotice("2026000532", "2026000532", "계양")
+            )
     assert not (tmp_path / "2026000532" / "notice.pdf").exists()
     assert not (tmp_path / "2026000532" / "notice.pdf.part").exists()

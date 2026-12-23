@@ -7,9 +7,9 @@ import pymupdf
 import pytest
 
 from cheongyak_extract import pipeline
+from cheongyak_extract.collect.listing import build_list_url
 from cheongyak_extract.constants import FIELDS
 from cheongyak_extract.errors import BadResponse, ContextExceeded
-from cheongyak_extract.fetch import LIST_URL
 from cheongyak_extract.models import TokenUsage
 from cheongyak_extract.pipeline import evaluate, run
 
@@ -62,7 +62,7 @@ def make_transport(pdf_names: list[str], pdf: bytes | None = None) -> httpx.Mock
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
             return httpx.Response(200, content=detail_html)
-        if str(request.url) == LIST_URL:
+        if str(request.url) == build_list_url(1):
             return httpx.Response(200, content=list_html)
         name = next(names)
         return httpx.Response(
@@ -116,7 +116,7 @@ def test_run_skips_announcement_when_download_fails(tmp_path):
         if request.method == "POST":
             status = next(posts)
             return httpx.Response(status, content=detail_html if status == 200 else b"")
-        if str(request.url) == LIST_URL:
+        if str(request.url) == build_list_url(1):
             return httpx.Response(200, content=list_html)
         return httpx.Response(
             200, content=pdf, headers={"content-disposition": 'attachment; filename="a.pdf"'}

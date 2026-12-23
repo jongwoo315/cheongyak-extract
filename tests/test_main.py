@@ -1,7 +1,7 @@
 import pytest
 
 from cheongyak_extract import __main__ as cli
-from cheongyak_extract.fetch import FetchResult
+from cheongyak_extract.collect.notice_fetcher import FetchResult, NoticeFetcher
 from cheongyak_extract.pipeline import Result
 from cheongyak_extract.report import FieldMetrics
 from cheongyak_extract.truth_check import Checked
@@ -67,7 +67,7 @@ def test_eval_reads_only_the_given_notices_offline(monkeypatch):
         raise AssertionError("eval은 청약홈에 요청하지 않는다")
 
     monkeypatch.setattr(cli, "evaluate", spy)
-    monkeypatch.setattr(cli, "make_client", no_network)
+    monkeypatch.setattr(cli, "open_client", no_network)
     args = ["eval", "--pbno", "2026000518", "2026000530", "--out", "reports/x.md"]
     assert cli.main(args) == 0
     assert calls == [(["2026000518", "2026000530"], "data/raw", ASK, "reports/x.md", True, ("T0",))]
@@ -141,14 +141,18 @@ def test_eval_requires_pbno_and_out():
 def test_fetch_passes_page_n_and_raw_dir_and_prints_the_fetched_numbers(monkeypatch, capsys):
     calls = []
 
-    def spy(client, raw_dir, start_page, n):
-        calls.append((str(raw_dir), start_page, n))
-        return FetchResult(["2026000508", "2026000507"], [], None)
+    class Spy:
+        def __init__(self, client, raw_dir):
+            self.raw_dir = raw_dir
+
+        def fetch_notices(self, start_page, count):
+            calls.append((str(self.raw_dir), start_page, count))
+            return FetchResult(["2026000508", "2026000507"], [], None)
 
     def no_llm(*a):
         raise AssertionError("fetch는 LLM을 만들지 않는다")
 
-    monkeypatch.setattr(cli, "fetch_notices", spy)
+    monkeypatch.setattr(cli, "NoticeFetcher", Spy)
     monkeypatch.setattr(cli, "make_ask", no_llm)
     assert cli.main(["fetch", "--start-page", "2", "--n", "20"]) == 0
     assert calls == [("data/raw", 2, 20)]
@@ -157,7 +161,7 @@ def test_fetch_passes_page_n_and_raw_dir_and_prints_the_fetched_numbers(monkeypa
 
 def test_fetch_prints_what_it_got_and_exits_1_when_it_stopped_early(monkeypatch, capsys):
     result = FetchResult(["2026000508"], [], "429 3번 연속")
-    monkeypatch.setattr(cli, "fetch_notices", lambda *a: result)
+    monkeypatch.setattr(NoticeFetcher, "fetch_notices", lambda *a: result)
     assert cli.main(["fetch", "--start-page", "2", "--n", "20"]) == 1
     out = capsys.readouterr().out
     assert "2026000508" in out and "429 3번 연속" in out
@@ -165,21 +169,21 @@ def test_fetch_prints_what_it_got_and_exits_1_when_it_stopped_early(monkeypatch,
 
 def test_fetch_prints_how_many_requests_were_retried(monkeypatch, capsys):
     result = FetchResult(["2026000508"], [], None, {"list": 1, "pdf": 2})
-    monkeypatch.setattr(cli, "fetch_notices", lambda *a: result)
+    monkeypatch.setattr(NoticeFetcher, "fetch_notices", lambda *a: result)
     assert cli.main(["fetch", "--n", "1"]) == 0
     assert "다시 시도 3회(목록 1, 상세 0, PDF 2)" in capsys.readouterr().out
 
 
 def test_check_raw_reads_data_raw_writes_the_report_and_needs_no_llm(monkeypatch, fake_llm, capsys):
-    from cheongyak_extract.raw_check import RawScan
+    from cheongyak_extract.collect.raw_check import RawDirSummary
 
     calls = []
 
     def fake(raw_dir, out):
         calls.append((str(raw_dir), str(out)))
-        return RawScan(3, ["A", "B"], [], [("C", "상세에 공고문 링크 없음")], [])
+        return RawDirSummary(3, ["A", "B"], [], [("C", "상세에 공고문 링크 없음")], [])
 
-    monkeypatch.setattr(cli, "check_raw", fake)
+    monkeypatch.setattr(cli, "check_raw_dir", fake)
     assert cli.main(["check-raw"]) == 0
     assert calls == [("data/raw", "reports/raw.md")]
     assert fake_llm == []  # make_ask를 부르지 않는다
@@ -187,10 +191,10 @@ def test_check_raw_reads_data_raw_writes_the_report_and_needs_no_llm(monkeypatch
 
 
 def test_check_raw_exits_1_when_a_pdf_does_not_open(monkeypatch):
-    from cheongyak_extract.raw_check import RawScan
+    from cheongyak_extract.collect.raw_check import RawDirSummary
 
     monkeypatch.setattr(
-        cli, "check_raw", lambda *a: RawScan(1, [], [("A", "FileDataError")], [], [])
+        cli, "check_raw_dir", lambda *a: RawDirSummary(1, [], [("A", "FileDataError")], [], [])
     )
     assert cli.main(["check-raw", "--out", "x.md"]) == 1
 
@@ -206,7 +210,7 @@ def test_check_truth_command_makes_no_client_and_passes_paths(monkeypatch):
         raise AssertionError("check-truth는 청약홈·OpenAI에 요청하지 않는다")
 
     monkeypatch.setattr(cli, "run_check", spy)
-    monkeypatch.setattr(cli, "make_client", no_network)
+    monkeypatch.setattr(cli, "open_client", no_network)
     monkeypatch.setattr(cli, "make_ask", no_network)
     monkeypatch.setattr(
         cli, "_new_pbnos", lambda: ["2026000001", "2026000002"]
@@ -273,7 +277,7 @@ def test_eval_pdf_passes_the_set_labels_and_one_ask_per_field_group(
     def no_network(*a, **k):
         raise AssertionError("eval-pdf는 청약홈에 요청하지 않는다")
 
-    monkeypatch.setattr(cli, "make_client", no_network)
+    monkeypatch.setattr(cli, "open_client", no_network)
     assert cli.main(["eval-pdf", "--set", which, "--out", "reports/x.md"]) == 0
     (set_name, raw_dir, got_labels, ask, out), kw = calls[0]
     assert (set_name, str(raw_dir), str(got_labels), ask, str(out)) == (
@@ -360,7 +364,7 @@ def test_judge_source_command_makes_no_client_and_passes_paths(monkeypatch, caps
         raise AssertionError("judge-source는 청약홈·OpenAI에 요청하지 않는다")
 
     monkeypatch.setattr(cli, "run_judge", spy)
-    monkeypatch.setattr(cli, "make_client", no_network)
+    monkeypatch.setattr(cli, "open_client", no_network)
     monkeypatch.setattr(cli, "make_ask", no_network)
     monkeypatch.setattr(cli, "_new_pbnos", lambda: ["2026000001", "2026000002"])
     assert cli.main(["judge-source"]) == 0

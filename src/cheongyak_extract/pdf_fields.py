@@ -11,13 +11,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
+from cheongyak_extract.collect.raw_check import summarize_raw_dir
 from cheongyak_extract.constants import INCOME, PDF_FIELDS, RESALE, RESIDENT
 from cheongyak_extract.errors import BadResponse, ContextExceeded
 from cheongyak_extract.extract import BAD_CELL, BAD_JSON, NO_KEY, FieldSet, extract, grounded
 from cheongyak_extract.models import Ask, Extraction
 from cheongyak_extract.pdf_text import has_text
 from cheongyak_extract.pdf_text import read_pages as pdf_pages
-from cheongyak_extract.raw_check import scan
 from cheongyak_extract.report import _table
 from cheongyak_extract.utils.text import is_blank, remove_whitespace
 
@@ -376,7 +376,7 @@ class Split(NamedTuple):
 
 def eligible_pbnos(raw_dir: Path) -> list[str]:
     """수집된 공고 중 PDF 텍스트가 있는 것. 텍스트 없는 스캔 PDF(2026000235)는 뺀다."""
-    return [p for p in scan(raw_dir).collected if has_text(raw_dir / p / "notice.pdf")]
+    return [p for p in summarize_raw_dir(raw_dir).collected if has_text(raw_dir / p / "notice.pdf")]
 
 
 def pick(pbnos: list[str], n: int = NOTICES, tune: int = TUNE) -> Split:

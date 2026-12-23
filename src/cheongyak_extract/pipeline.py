@@ -7,10 +7,10 @@ from typing import NamedTuple
 
 import httpx
 
+from cheongyak_extract.collect.notice_fetcher import NoticeFetcher
 from cheongyak_extract.constants import FIELDS
 from cheongyak_extract.errors import BadResponse, ContextExceeded, Skipped, UnusableNotice
 from cheongyak_extract.extract import DEFAULT_RULE, extract_rules
-from cheongyak_extract.fetch import LIST_URL, PAUSE_SECONDS, download, parse_list
 from cheongyak_extract.models import Ask
 from cheongyak_extract.pdf_text import read_pages as pages
 from cheongyak_extract.regex_extract import regex_extract
@@ -125,17 +125,16 @@ def run(
     ask: Ask,
     pause: Callable[[float], None] = time.sleep,
 ) -> Result:
-    pause(PAUSE_SECONDS)
-    listing = client.get(LIST_URL)
-    listing.raise_for_status()
-
+    fetcher = NoticeFetcher(client, raw_dir, pause)
+    listed_notices = fetcher.read_latest_notices()
     docs: list[Doc] = []
     skipped: list[tuple[str, str]] = []
-    for hmno, pbno, honm in parse_list(listing.text):
+    for notice in listed_notices:
+        pbno = notice.pbno
         if len(docs) == n:
             break
         try:
-            out = download(client, hmno, pbno, honm, raw_dir, pause)
+            out = fetcher.download_notice(notice)
         except Skipped as e:
             skipped.append((pbno, str(e)))
             continue

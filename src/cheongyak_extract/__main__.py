@@ -2,9 +2,10 @@ import argparse
 import sys
 from pathlib import Path
 
+from cheongyak_extract.collect.notice_fetcher import NoticeFetcher, open_client
+from cheongyak_extract.collect.raw_check import check_raw_dir
 from cheongyak_extract.compare import parse_pbnos
 from cheongyak_extract.constants import TEXT_MODES
-from cheongyak_extract.fetch import fetch_notices, make_client
 from cheongyak_extract.llm import make_ask, model_from_env
 from cheongyak_extract.measure import measure_normalize
 from cheongyak_extract.pdf_fields import (
@@ -14,7 +15,6 @@ from cheongyak_extract.pdf_fields import (
     evaluate_pdf,
 )
 from cheongyak_extract.pipeline import evaluate, run
-from cheongyak_extract.raw_check import check_raw
 from cheongyak_extract.resident_bound import report as resident_bound_report
 from cheongyak_extract.resident_bound import snapshot
 from cheongyak_extract.truth_check import missing_material, run_check, run_judge
@@ -181,24 +181,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if not judged.bad else 1
 
     if args.cmd == "check-raw":
-        found = check_raw(RAW_DIR, args.out)
+        found = check_raw_dir(RAW_DIR, args.out)
         print(
-            f"공고 디렉터리 {found.dirs}개, 수집된 공고 {len(found.collected)}건, "
+            f"공고 디렉터리 {found.dir_count}개, 수집된 공고 {len(found.collected)}건, "
             f"열리지 않는 PDF {len(found.unreadable)}건, PDF가 없는 공고 {len(found.no_pdf)}건"
         )
         return 0 if not found.unreadable else 1
 
     if args.cmd == "fetch":
-        with make_client() as client:
-            got = fetch_notices(client, RAW_DIR, args.start_page, args.n)
+        with open_client() as client:
+            got = NoticeFetcher(client, RAW_DIR).fetch_notices(args.start_page, args.n)
         print(f"받은 공고 {len(got.fetched)}건: {' '.join(got.fetched)}")
         by_kind = ", ".join(
             f"{label} {got.retries.get(kind, 0)}"
             for kind, label in (("list", "목록"), ("detail", "상세"), ("pdf", "PDF"))
         )
         print(f"다시 시도 {sum(got.retries.values())}회({by_kind})")
-        for pbno, why in got.skipped:
-            print(f"건너뜀 {pbno}: {why}")
+        for skip in got.skipped:
+            print(f"건너뜀 {skip.pbno}: {skip.reason}")
         if got.stopped:
             print(f"멈춤: {got.stopped}")
         return 0 if got.stopped is None else 1
@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result.processed == len(args.pbno) * len(modes) else 1
 
     ask = make_ask(model_from_env(), LLM_CACHE)
-    with make_client() as client:
+    with open_client() as client:
         result = run(args.n, client, RAW_DIR, args.out, ask)
     # 정답 있음이 0이면 정확도·빈 칸이 `—`로 나와 추출 결과를 읽을 수 없다. 통과로 치지 않는다.
     no_truth = [m.field for m in result.metrics if m.with_truth == 0]
