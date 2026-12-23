@@ -7,9 +7,10 @@ import pymupdf
 import pytest
 
 from cheongyak_extract import pipeline
-from cheongyak_extract.extract import FIELDS, Usage
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.errors import BadResponse, ContextExceeded
 from cheongyak_extract.fetch import LIST_URL
-from cheongyak_extract.llm import BadResponse, ContextExceeded
+from cheongyak_extract.models import TokenUsage
 from cheongyak_extract.pipeline import evaluate, run
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -37,7 +38,7 @@ class CountingAsk:
 
     def __call__(self, prompt: str) -> str:
         self.n += 1
-        self.last_usage = Usage(1000 * self.n, 10)
+        self.last_usage = TokenUsage(1000 * self.n, 10)
         return scale_ask(prompt)
 
 
@@ -411,7 +412,7 @@ class TableAsk(CountingAsk):
 
     def __call__(self, prompt: str) -> str:
         self.saw_table.append("|상 호|하나자산신탁|" in prompt)
-        self.last_usage = Usage(1000 * (1 + self.saw_table[-1]), 10)
+        self.last_usage = TokenUsage(1000 * (1 + self.saw_table[-1]), 10)
         body = {f: {"value": None, "evidence": None, "page": None} for f in FIELDS}
         body["시행사"] = {"value": "하나자산신탁", "evidence": "|상 호|하나자산신탁|", "page": 1}
         return json.dumps(body, ensure_ascii=False)

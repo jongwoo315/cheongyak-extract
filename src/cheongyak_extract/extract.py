@@ -1,66 +1,18 @@
 """공고문 쪽별 텍스트에서 필드를 뽑는다."""
 
 import json
-import re
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import NamedTuple
 
-
-def _blank(s: str | None) -> bool:
-    return not (s or "").strip()
-
-
-@dataclass(frozen=True)
-class Extraction:
-    value: str | None
-    evidence: str | None
-    page: int | None  # 1부터
-
-    def __post_init__(self) -> None:
-        if _blank(self.value):
-            if not _blank(self.evidence) or self.page is not None:
-                raise ValueError("값이 없는데 근거나 쪽이 있다")
-        elif _blank(self.evidence) or self.page is None:
-            raise ValueError("값이 있는데 근거나 쪽이 없다")
-        elif self.page < 1:
-            raise ValueError(f"쪽은 1부터다: {self.page}")
-
-
-def _squash(s: str) -> str:
-    return re.sub(r"\s+", "", s)
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.models import EMPTY_EXTRACTION, Ask, Extraction, ExtractionResult
+from cheongyak_extract.utils.text import is_blank, remove_whitespace
 
 
 def grounded(evidence: str | None, text: str) -> bool:
     """근거 문장이 text 안에 있다. PDF는 줄이 끊기므로 양쪽 공백을 모두 지우고 비교한다."""
-    if _blank(evidence):
+    if is_blank(evidence):
         return False
-    return _squash(evidence) in _squash(text)
-
-
-# 상세 HTML 표에서 한 칸 값으로 읽히는 필드. 정답(truth.py)과 같은 키를 쓴다.
-FIELDS = (
-    "공급위치",
-    "공급규모",
-    "모집공고일",
-    "당첨자 발표일",
-    "계약일",
-    "시행사",
-    "시공사",
-    "입주예정월",
-)
-
-# 필드마다 정규화 종류를 하나 붙인다. 종류별 함수는 normalize.py에 있다.
-KIND = {
-    "공급위치": "주소",
-    "공급규모": "세대수",
-    "모집공고일": "날짜",
-    "당첨자 발표일": "날짜",
-    "계약일": "기간",
-    "시행사": "회사명",
-    "시공사": "회사명",
-    "입주예정월": "월",
-}
+    return remove_whitespace(evidence) in remove_whitespace(text)
 
 
 # 값을 비운 이유. 설계 문서 §코드가 거르는 규칙 5개 + 응답 모양 오류
@@ -81,21 +33,6 @@ RULES = ("A", "B", "C")
 DEFAULT_RULE = "C"  # 리포트 본 표와 extract()의 기본. reports/extract-tune.md에서 고른 안
 # 이 조건으로 값을 비운 이유. 구조 규칙(1·2·3·5)이나 응답 모양 오류와 구분한다
 RULE_BLANKS = (NOT_IN_PAGE, VALUE_NOT_IN_EVIDENCE, NEITHER_IN_PAGE)
-
-EMPTY = Extraction(None, None, None)
-
-Ask = Callable[[str], str]  # 프롬프트 -> 응답 JSON 문자열
-
-
-class Usage(NamedTuple):
-    input_tokens: int
-    output_tokens: int
-
-
-class Extracted(NamedTuple):
-    fields: dict[str, Extraction]
-    blanked: dict[str, str]  # 비운 필드 -> 이유(LLM이 비운 칸도 들어 있다)
-
 
 _NULLABLE = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 _CELL = {
@@ -223,34 +160,34 @@ def _text(v: object) -> bool:
 
 
 def _contains(text: str, part: str) -> bool:
-    return _squash(part) in _squash(text)
+    return remove_whitespace(part) in remove_whitespace(text)
 
 
 def _check(raw: object, pages: list[str], rule: str) -> tuple[Extraction, str | None]:
     """응답 칸 하나를 거른다. (결과, 비운 이유)."""
     if not isinstance(raw, dict) or not _text(raw.get("value")) or not _text(raw.get("evidence")):
-        return EMPTY, BAD_CELL
+        return EMPTY_EXTRACTION, BAD_CELL
     value, evidence, page = raw.get("value"), raw.get("evidence"), raw.get("page")
-    if _blank(value):
-        return EMPTY, NO_VALUE
-    if _blank(evidence) or not isinstance(page, int) or isinstance(page, bool):
-        return EMPTY, NO_EVIDENCE
+    if is_blank(value):
+        return EMPTY_EXTRACTION, NO_VALUE
+    if is_blank(evidence) or not isinstance(page, int) or isinstance(page, bool):
+        return EMPTY_EXTRACTION, NO_EVIDENCE
     if not 1 <= page <= len(pages):
-        return EMPTY, BAD_PAGE
+        return EMPTY_EXTRACTION, BAD_PAGE
     text = pages[page - 1]
     if rule == "C":
         if not (grounded(evidence, text) or _contains(text, value)):
-            return EMPTY, NEITHER_IN_PAGE
+            return EMPTY_EXTRACTION, NEITHER_IN_PAGE
     elif not grounded(evidence, text):
-        return EMPTY, NOT_IN_PAGE
+        return EMPTY_EXTRACTION, NOT_IN_PAGE
     elif rule == "B" and not _contains(evidence, value):
-        return EMPTY, VALUE_NOT_IN_EVIDENCE
+        return EMPTY_EXTRACTION, VALUE_NOT_IN_EVIDENCE
     return Extraction(value.strip(), evidence, page), None
 
 
 def extract_rules(
     pages: list[str], ask: Ask, fields: FieldSet = EIGHT_FIELDS, only: int | None = None
-) -> dict[str, Extracted]:
+) -> dict[str, ExtractionResult]:
     """LLM을 한 번 불러 fields의 필드를 받고, 같은 응답에 A·B·C안을 각각 걸어 결과를 돌려준다."""
     raw = ask(build_prompt(pages, fields, only))  # 호출 쪽 예외를 응답 모양 오류로 삼키지 않는다
     try:
@@ -260,17 +197,17 @@ def extract_rules(
     out = {}
     for rule in RULES:
         if not isinstance(data, dict):
-            out[rule] = Extracted(
-                {f: EMPTY for f in fields.names}, {f: BAD_JSON for f in fields.names}
+            out[rule] = ExtractionResult(
+                {f: EMPTY_EXTRACTION for f in fields.names}, {f: BAD_JSON for f in fields.names}
             )
             continue
         got: dict[str, Extraction] = {}
         blanked: dict[str, str] = {}
         for f in fields.names:
-            got[f], why = _check(data[f], pages, rule) if f in data else (EMPTY, NO_KEY)
+            got[f], why = _check(data[f], pages, rule) if f in data else (EMPTY_EXTRACTION, NO_KEY)
             if why:
                 blanked[f] = why
-        out[rule] = Extracted(got, blanked)
+        out[rule] = ExtractionResult(got, blanked)
     return out
 
 
@@ -280,7 +217,7 @@ def extract(
     rule: str = DEFAULT_RULE,
     fields: FieldSet = EIGHT_FIELDS,
     only: int | None = None,
-) -> Extracted:
+) -> ExtractionResult:
     """LLM을 한 번 불러 fields의 필드를 받고, rule안으로 근거를 못 찾는 칸을 비운다."""
     if rule not in RULES:
         raise ValueError(f"값을 남기는 조건은 {RULES} 중 하나다: {rule!r}")

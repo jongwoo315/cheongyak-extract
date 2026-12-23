@@ -9,7 +9,8 @@
 import re
 from collections.abc import Callable
 
-from cheongyak_extract.extract import EMPTY, FIELDS, Extraction
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.models import EMPTY_EXTRACTION, Extraction
 
 _DATE = r"\d{4}\s*[.-]\s*\d{1,2}\s*[.-]\s*\d{1,2}\.?"
 _COUNT = r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d+)\s*세대"
@@ -41,7 +42,7 @@ def _find(pages: list[str], finder: Finder) -> Extraction:
         for i, line in enumerate(lines):
             if (value := finder(lines, i)) and value.strip():
                 return Extraction(value.strip(), line.strip(), page_no)
-    return EMPTY
+    return EMPTY_EXTRACTION
 
 
 def _labelled(pattern: re.Pattern[str]) -> Finder:
@@ -112,8 +113,11 @@ _FINDERS: dict[str, tuple[Finder, ...]] = {
 
 
 def regex_extract(pages: list[str]) -> dict[str, Extraction]:
-    """pages(쪽마다 텍스트)에서 FIELDS 8개를 뽑는다. 못 찾은 필드는 EMPTY."""
+    """pages(쪽마다 텍스트)에서 FIELDS 8개를 뽑는다. 못 찾은 필드는 EMPTY_EXTRACTION."""
     return {
-        f: next((x for fn in _FINDERS[f] if (x := _find(pages, fn)) != EMPTY), EMPTY)
+        f: next(
+            (x for fn in _FINDERS[f] if (x := _find(pages, fn)) != EMPTY_EXTRACTION),
+            EMPTY_EXTRACTION,
+        )
         for f in FIELDS
     }

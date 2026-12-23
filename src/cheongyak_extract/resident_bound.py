@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from cheongyak_extract import pdf_fields as pf
-from cheongyak_extract.pdf_text import pages as pdf_pages
+from cheongyak_extract.pdf_text import read_pages as pdf_pages
 from cheongyak_extract.report import _table
 
 

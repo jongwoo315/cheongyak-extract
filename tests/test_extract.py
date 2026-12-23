@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 from cheongyak_extract import extract as ex
-from cheongyak_extract.extract import FIELDS, Extraction, build_prompt, extract, grounded
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.extract import build_prompt, extract, grounded
+from cheongyak_extract.models import Extraction
 
 
 def test_fields_are_the_eight_single_cell_values():
@@ -107,8 +109,8 @@ def test_extract_asks_once_and_returns_every_field():
         "2026.11.23 ~ 2026.11.25", "2026.11.23 ~ 2026.11.25", 2
     )
     assert out.fields["시행사"] == Extraction(None, None, None)
-    assert out.blanked["시행사"] == ex.NO_VALUE
-    assert "계약일" not in out.blanked
+    assert out.blank_reasons["시행사"] == ex.NO_VALUE
+    assert "계약일" not in out.blank_reasons
 
 
 def test_rule_5_missing_key_is_blank_not_keyerror():
@@ -117,37 +119,37 @@ def test_rule_5_missing_key_is_blank_not_keyerror():
     out = run(json.dumps(body, ensure_ascii=False))
     assert tuple(out.fields) == FIELDS
     assert out.fields["시공사"] == Extraction(None, None, None)
-    assert out.blanked["시공사"] == ex.NO_KEY
+    assert out.blank_reasons["시공사"] == ex.NO_KEY
 
 
 def test_rule_1_empty_value_is_blank_even_with_evidence():
     out = run(respond(시행사=cell("  ", "계약일", 1)))
     assert out.fields["시행사"] == Extraction(None, None, None)
-    assert out.blanked["시행사"] == ex.NO_VALUE
+    assert out.blank_reasons["시행사"] == ex.NO_VALUE
 
 
 @pytest.mark.parametrize("evidence,page", [(None, 1), ("  ", 1), ("계약일", None)])
 def test_rule_2_missing_evidence_or_page_is_blank(evidence, page):
     out = run(respond(계약일=cell("2026.11.23", evidence, page)))
     assert out.fields["계약일"] == Extraction(None, None, None)
-    assert out.blanked["계약일"] == ex.NO_EVIDENCE
+    assert out.blank_reasons["계약일"] == ex.NO_EVIDENCE
 
 
 @pytest.mark.parametrize("page", [0, 3, -1])
 def test_rule_3_page_outside_range_is_blank(page):
     out = run(respond(계약일=cell("2026.11.23", "계약일", page)))
     assert out.fields["계약일"] == Extraction(None, None, None)
-    assert out.blanked["계약일"] == ex.BAD_PAGE
+    assert out.blank_reasons["계약일"] == ex.BAD_PAGE
 
 
 def test_rule_4_evidence_not_on_that_page_is_blank():
     # 근거는 2쪽에 있는데 1쪽이라고 적었다
     out = run(respond(계약일=cell("2026.11.23", "계약일 2026.11.23", 1)))
     assert out.fields["계약일"] == Extraction(None, None, None)
-    assert out.blanked["계약일"] == ex.NOT_IN_PAGE
+    assert out.blank_reasons["계약일"] == ex.NOT_IN_PAGE
     # 어느 쪽에도 없는 문장
     out = run(respond(계약일=cell("2026.12.01", "계약일 2026.12.01", 2)))
-    assert out.blanked["계약일"] == ex.NOT_IN_PAGE
+    assert out.blank_reasons["계약일"] == ex.NOT_IN_PAGE
 
 
 def test_rule_4_matches_across_line_breaks():
@@ -165,8 +167,8 @@ def test_non_json_or_non_object_blanks_everything_with_reason(response):
     out = run(response)
     assert tuple(out.fields) == FIELDS
     assert all(v == Extraction(None, None, None) for v in out.fields.values())
-    assert set(out.blanked) == set(FIELDS)
-    assert set(out.blanked.values()) == {ex.BAD_JSON}
+    assert set(out.blank_reasons) == set(FIELDS)
+    assert set(out.blank_reasons.values()) == {ex.BAD_JSON}
 
 
 @pytest.mark.parametrize(
@@ -176,7 +178,7 @@ def test_non_json_or_non_object_blanks_everything_with_reason(response):
 def test_malformed_cell_is_blank_and_does_not_crash(bad):
     out = run(respond(계약일=bad))
     assert out.fields["계약일"] == Extraction(None, None, None)
-    assert "계약일" in out.blanked
+    assert "계약일" in out.blank_reasons
 
 
 def test_error_raised_by_ask_is_not_swallowed_as_bad_json():
@@ -215,7 +217,7 @@ def test_unknown_rule_is_a_value_error():
 def test_every_rule_keeps_a_value_that_is_inside_an_evidence_that_is_on_the_page(rule):
     out = run_rule(rule, 공급규모=cell("358세대", "일반분양 358\n세대", 2))
     assert out.fields["공급규모"].value == "358세대"
-    assert "공급규모" not in out.blanked
+    assert "공급규모" not in out.blank_reasons
 
 
 def test_rule_a_keeps_a_value_that_is_not_in_its_evidence_but_b_blanks_it():
@@ -225,7 +227,7 @@ def test_rule_a_keeps_a_value_that_is_not_in_its_evidence_but_b_blanks_it():
     assert run_rule("C", **cells).fields["시행사"].value == "(주)가나건설"
     b = run_rule("B", **cells)
     assert b.fields["시행사"] == Extraction(None, None, None)
-    assert b.blanked["시행사"] == ex.VALUE_NOT_IN_EVIDENCE
+    assert b.blank_reasons["시행사"] == ex.VALUE_NOT_IN_EVIDENCE
 
 
 def test_rule_c_keeps_a_value_on_the_page_when_its_evidence_is_not_but_a_and_b_blank_it():
@@ -233,10 +235,10 @@ def test_rule_c_keeps_a_value_on_the_page_when_its_evidence_is_not_but_a_and_b_b
     for rule in ("A", "B"):
         out = run_rule(rule, **cells)
         assert out.fields["시공사"].value is None
-        assert out.blanked["시공사"] == ex.NOT_IN_PAGE
+        assert out.blank_reasons["시공사"] == ex.NOT_IN_PAGE
     c = run_rule("C", **cells)
     assert c.fields["시공사"] == Extraction("(주)다라건설", "시공사는 (주)다라건설이다", 1)
-    assert "시공사" not in c.blanked
+    assert "시공사" not in c.blank_reasons
 
 
 def test_rule_c_compares_the_value_with_the_page_ignoring_whitespace():
@@ -247,14 +249,14 @@ def test_rule_c_compares_the_value_with_the_page_ignoring_whitespace():
 def test_rule_c_blanks_when_neither_evidence_nor_value_is_on_the_page():
     c = run_rule("C", 공급규모=cell("999세대", "일반분양 999세대", 2))
     assert c.fields["공급규모"].value is None
-    assert c.blanked["공급규모"] == ex.NEITHER_IN_PAGE
+    assert c.blank_reasons["공급규모"] == ex.NEITHER_IN_PAGE
 
 
 def test_rule_c_looks_for_the_value_only_on_the_page_the_response_names():
     # 358세대는 2쪽에만 있다. 1쪽이라고 적은 응답은 근거도 값도 그 쪽에 없으므로 비운다
     c = run_rule("C", 공급규모=cell("358세대", "엉뚱한 근거", 1))
     assert c.fields["공급규모"].value is None
-    assert c.blanked["공급규모"] == ex.NEITHER_IN_PAGE
+    assert c.blank_reasons["공급규모"] == ex.NEITHER_IN_PAGE
 
 
 @pytest.mark.parametrize("rule", ex.RULES)
@@ -262,8 +264,8 @@ def test_structural_rules_apply_to_every_rule(rule):
     out = run_rule(
         rule, 공급규모=cell("358세대", "일반분양 358세대", 9), 시행사=cell("가", "가", None)
     )
-    assert out.blanked["공급규모"] == ex.BAD_PAGE
-    assert out.blanked["시행사"] == ex.NO_EVIDENCE
+    assert out.blank_reasons["공급규모"] == ex.BAD_PAGE
+    assert out.blank_reasons["시행사"] == ex.NO_EVIDENCE
 
 
 def test_extract_rules_asks_once_and_returns_one_result_per_rule():
@@ -356,14 +358,14 @@ def test_extract_reads_only_the_keys_of_the_given_field_set():
     out = extract(PAGES, lambda p: json.dumps(body, ensure_ascii=False), fields=TWO)
     assert tuple(out.fields) == TWO.names
     assert out.fields["가필드"].value == "358세대"
-    assert out.blanked == {"나필드": ex.NO_VALUE}
+    assert out.blank_reasons == {"나필드": ex.NO_VALUE}
 
 
 def test_extract_with_another_field_set_reports_a_missing_key_and_bad_json():
     out = extract(PAGES, lambda p: json.dumps({"가필드": cell(None, None, None)}), fields=TWO)
-    assert out.blanked["나필드"] == ex.NO_KEY
+    assert out.blank_reasons["나필드"] == ex.NO_KEY
     bad = ex.extract_rules(PAGES, lambda p: "[]", TWO)["C"]
-    assert tuple(bad.fields) == TWO.names and set(bad.blanked.values()) == {ex.BAD_JSON}
+    assert tuple(bad.fields) == TWO.names and set(bad.blank_reasons.values()) == {ex.BAD_JSON}
 
 
 def test_only_puts_just_that_page_in_the_prompt_with_its_real_page_number():

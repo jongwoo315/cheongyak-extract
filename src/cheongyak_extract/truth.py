@@ -4,7 +4,7 @@ import re
 
 from bs4 import BeautifulSoup, Tag
 
-from cheongyak_extract.extract import FIELDS
+from cheongyak_extract.constants import FIELDS
 
 
 def _text(el: Tag) -> str | None:

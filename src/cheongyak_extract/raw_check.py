@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cheongyak_extract.fetch import pdf_links
-from cheongyak_extract.pdf_text import pdf_problem
+from cheongyak_extract.pdf_text import find_pdf_problem
 
 
 class RawScan(NamedTuple):
@@ -24,7 +24,7 @@ def scan(raw_dir: Path) -> RawScan:
     for d in dirs:
         detail, pdf = d / "detail.html", d / "notice.pdf"
         if pdf.exists():
-            if problem := pdf_problem(pdf):
+            if problem := find_pdf_problem(pdf):
                 unreadable.append((d.name, problem))
             elif detail.exists():
                 collected.append(d.name)

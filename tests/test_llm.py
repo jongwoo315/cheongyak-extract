@@ -6,7 +6,8 @@ import openai
 import pytest
 
 from cheongyak_extract import llm
-from cheongyak_extract.extract import OUTPUT_SCHEMA, Usage
+from cheongyak_extract.extract import OUTPUT_SCHEMA
+from cheongyak_extract.models import TokenUsage
 
 
 class FakeClient:
@@ -74,10 +75,10 @@ def test_usage_is_recorded_on_miss_and_on_hit(tmp_path):
     ask = llm.make_ask("m1", tmp_path, FakeClient(usage=(120, 7)))
     assert ask.last_usage is None
     ask("p")
-    assert ask.last_usage == Usage(120, 7)
+    assert ask.last_usage == TokenUsage(120, 7)
     ask.last_usage = None
     ask("p")  # 캐시 적중에도 처음 잰 토큰 수를 돌려준다
-    assert ask.last_usage == Usage(120, 7)
+    assert ask.last_usage == TokenUsage(120, 7)
 
 
 def test_context_length_error_becomes_context_exceeded(tmp_path):
@@ -132,7 +133,7 @@ def test_broken_cache_file_is_a_miss_and_is_rewritten(tmp_path, broken):
     client = FakeClient(usage=(120, 7))
     ask = llm.make_ask("m1", tmp_path, client)
     assert ask("p") == '{"ok": 1}' and len(client.calls) == 1
-    assert ask.last_usage == Usage(120, 7)
+    assert ask.last_usage == TokenUsage(120, 7)
     assert llm.make_ask("m1", tmp_path)("p") == '{"ok": 1}'  # 다시 쓴 캐시는 읽힌다
 
 
@@ -171,7 +172,7 @@ def test_response_that_read_almost_none_of_the_prompt_is_retried_and_never_cache
     client = SequenceClient([("null만", 590), ('{"ok": 1}', 60_000)])
     ask = llm.make_ask("m1", tmp_path, client)
     assert ask(LONG) == '{"ok": 1}' and client.calls == 2
-    assert ask.last_usage == Usage(60_000, 7)
+    assert ask.last_usage == TokenUsage(60_000, 7)
     again = llm.make_ask("m1", tmp_path, SequenceClient([]))  # 캐시에는 정상 응답만 있다
     assert again(LONG) == '{"ok": 1}'
 
@@ -185,7 +186,7 @@ def test_cached_response_that_read_almost_none_of_the_prompt_is_not_replayed(tmp
     client = SequenceClient([('{"ok": 1}', 60_000)])
     ask = llm.make_ask("m1", tmp_path, client)
     assert ask(LONG) == '{"ok": 1}' and client.calls == 1
-    assert ask.last_usage == Usage(60_000, 7)
+    assert ask.last_usage == TokenUsage(60_000, 7)
 
 
 def test_response_that_keeps_reading_almost_none_of_the_prompt_ends_as_bad_response(tmp_path):

@@ -7,7 +7,9 @@ from pathlib import Path
 
 import openai
 
-from cheongyak_extract.extract import OUTPUT_SCHEMA, Usage
+from cheongyak_extract.errors import BadResponse, ContextExceeded
+from cheongyak_extract.extract import OUTPUT_SCHEMA
+from cheongyak_extract.models import TokenUsage
 
 DEFAULT_MODEL = "gpt-5.4-mini"
 # API가 입력을 거의 읽지 않고 completed를 돌려주는 일이 있다(25만 자 프롬프트에 입력 토큰 590,
@@ -15,14 +17,6 @@ DEFAULT_MODEL = "gpt-5.4-mini"
 # 그 응답은 캐시하지 않고 다시 부른다.
 MAX_CHARS_PER_TOKEN = 20
 MAX_ATTEMPTS = 3
-
-
-class ContextExceeded(Exception):
-    """프롬프트가 모델 컨텍스트 한도를 넘었다. 그 공고만 건너뛴다."""
-
-
-class BadResponse(Exception):
-    """응답이 끝나지 않았거나 비어 있다(거부 등). 캐시하지 않고 그 공고만 건너뛴다."""
 
 
 def model_from_env() -> str:
@@ -43,7 +37,7 @@ class LlmAsk:
         self.cache_dir = cache_dir
         self._client = client
         self.schema = schema
-        self.last_usage: Usage | None = None
+        self.last_usage: TokenUsage | None = None
 
     def __call__(self, prompt: str) -> str:
         key = hashlib.sha256(f"{self.model}\n{prompt}".encode()).hexdigest()
@@ -51,7 +45,7 @@ class LlmAsk:
         if path.exists():  # 캐시 적중에는 클라이언트(와 API 키)가 필요 없다
             try:
                 hit = json.loads(path.read_text(encoding="utf-8"))
-                usage = Usage(hit["input_tokens"], hit["output_tokens"])
+                usage = TokenUsage(hit["input_tokens"], hit["output_tokens"])
                 response = hit["response"]
                 if not isinstance(response, str):
                     raise TypeError("response가 문자열이 아님")
@@ -69,7 +63,7 @@ class LlmAsk:
         resp = self._call_until_input_is_read(prompt)
         if not (resp.output_text or "").strip():  # 거부(refusal)는 completed인데 본문이 비어 있다
             raise BadResponse("응답 본문이 비어 있음")
-        self.last_usage = Usage(resp.usage.input_tokens, resp.usage.output_tokens)
+        self.last_usage = TokenUsage(resp.usage.input_tokens, resp.usage.output_tokens)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")  # 쓰다 끊겨도 잘린 캐시가 남지 않게 한다
         tmp.write_text(

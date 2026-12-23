@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cheongyak_extract import compare
-from cheongyak_extract.extract import FIELDS, grounded
+from cheongyak_extract.constants import FIELDS, PDF_FIELDS
+from cheongyak_extract.extract import grounded
 from cheongyak_extract.normalize import normalize
-from cheongyak_extract.pdf_fields import PDF_FIELDS
-from cheongyak_extract.pdf_text import pages
+from cheongyak_extract.pdf_text import read_pages as pages
 from cheongyak_extract.report import _cell
 from cheongyak_extract.truth import parse_truth
 

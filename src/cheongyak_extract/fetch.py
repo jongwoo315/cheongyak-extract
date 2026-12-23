@@ -11,7 +11,8 @@ from urllib.parse import unquote
 import httpx
 from bs4 import BeautifulSoup
 
-from cheongyak_extract.pdf_text import pdf_problem
+from cheongyak_extract.errors import BadPdf, Skipped
+from cheongyak_extract.pdf_text import find_pdf_problem
 
 BASE = "https://www.applyhome.co.kr/ai/aia"
 LIST_URL = f"{BASE}/selectAPTLttotPblancListView.do?pageIndex=1"
@@ -25,14 +26,6 @@ RETRY_PAUSES = (5, 15)  # 5xx·타임아웃·연결 끊김이면 이만큼 쉬�
 BLOCK_CODES = (403, 429)
 MAX_BLOCKS_IN_A_ROW = 3
 ALWAYS_SKIP = {"2026000531"}  # 공고문 링크가 없는 공고(설계 §다듬는 데 쓰는 공고와 재는 공고)
-
-
-class Skipped(Exception):
-    """이 공고는 PDF를 못 받아 건너뛴다. 메시지가 리포트에 적힐 이유다."""
-
-
-class BadPdf(Skipped):
-    """받은 PDF가 열리지 않는다. 수집 대상이 아닌 공고와 달리 오류로 센다(설계 §오류)."""
 
 
 def list_url(page: int) -> str:
@@ -125,7 +118,7 @@ def download(
         # 끊긴 바이트가 notice.pdf로 남으면 다음 실행이 건너뛴다(#147 리뷰 defer 7)
         part = out / "notice.pdf.part"
         part.write_bytes(pdf.content)
-        if problem := pdf_problem(part):
+        if problem := find_pdf_problem(part):
             part.unlink()
             raise BadPdf(f"열리지 않는 PDF: {problem}")
         part.replace(out / "notice.pdf")
@@ -135,7 +128,7 @@ def download(
 
 def _has_readable_pdf(out: Path) -> bool:
     pdf = out / "notice.pdf"
-    return pdf.exists() and pdf_problem(pdf) is None
+    return pdf.exists() and find_pdf_problem(pdf) is None
 
 
 class FetchResult(NamedTuple):

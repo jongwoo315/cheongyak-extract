@@ -4,9 +4,8 @@ from urllib.parse import quote
 import httpx
 import pytest
 
+from cheongyak_extract.errors import BadPdf, Skipped
 from cheongyak_extract.fetch import (
-    BadPdf,
-    Skipped,
     download,
     fetch_notices,
     filename_from_disposition,

@@ -576,8 +576,8 @@ def test_report_top_has_counts_with_percent_then_per_field(raw_and_labels, tmp_p
 
 
 def test_report_sums_input_tokens_and_lists_skipped_notices(raw_and_labels, tmp_path):
-    from cheongyak_extract.extract import Usage
-    from cheongyak_extract.llm import BadResponse
+    from cheongyak_extract.errors import BadResponse
+    from cheongyak_extract.models import TokenUsage
 
     class Ask:
         last_usage = None
@@ -585,7 +585,7 @@ def test_report_sums_input_tokens_and_lists_skipped_notices(raw_and_labels, tmp_
         def __call__(self, prompt):
             if "공고B" in prompt:
                 raise BadResponse("응답 본문이 비어 있음")
-            self.last_usage = Usage(1000, 10)
+            self.last_usage = TokenUsage(1000, 10)
             return fake_ask(prompt)
 
     result, md = run_eval(raw_and_labels, "tune", tmp_path, Ask())
@@ -598,14 +598,14 @@ def test_report_sums_input_tokens_and_lists_skipped_notices(raw_and_labels, tmp_
 def test_the_two_asks_may_be_different_objects_and_tokens_are_read_from_each(
     raw_and_labels, tmp_path
 ):
-    from cheongyak_extract.extract import Usage
+    from cheongyak_extract.models import TokenUsage
 
     class Ask:
         def __init__(self, tokens):
             self.tokens, self.last_usage = tokens, None
 
         def __call__(self, prompt):
-            self.last_usage = Usage(self.tokens, 1)
+            self.last_usage = TokenUsage(self.tokens, 1)
             return fake_ask(prompt)
 
     _, md = run_eval(raw_and_labels, "tune", tmp_path, Ask(100), resident_ask=Ask(7))
@@ -670,7 +670,7 @@ def test_a_malformed_reply_from_only_one_of_the_two_calls_still_skips_the_notice
 
 
 def test_a_notice_over_the_context_limit_is_skipped_not_fatal(raw_and_labels, tmp_path):
-    from cheongyak_extract.llm import ContextExceeded
+    from cheongyak_extract.errors import ContextExceeded
 
     def ask(prompt):
         if "공고B" in prompt:

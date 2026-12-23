@@ -1,6 +1,6 @@
 import pymupdf
 
-from cheongyak_extract.pdf_text import pages
+from cheongyak_extract.pdf_text import read_pages
 
 
 def make_pdf(path, texts):
@@ -14,7 +14,7 @@ def make_pdf(path, texts):
 def test_pages_returns_one_text_per_page(tmp_path):
     pdf = tmp_path / "notice.pdf"
     make_pdf(pdf, ["first page", "second page"])
-    out = pages(pdf)
+    out = read_pages(pdf)
     assert len(out) == 2
     assert "first page" in out[0] and "second page" in out[1]
 
@@ -28,8 +28,10 @@ def test_pages_sorts_by_reading_order_by_default(tmp_path):
     page.insert_text((72, 72), "upper line")
     doc.save(pdf)
     doc.close()
-    assert pages(pdf)[0].index("upper") < pages(pdf)[0].index("lower")
-    assert pages(pdf, sort=False)[0].index("lower") < pages(pdf, sort=False)[0].index("upper")
+    assert read_pages(pdf)[0].index("upper") < read_pages(pdf)[0].index("lower")
+    assert read_pages(pdf, sort=False)[0].index("lower") < read_pages(pdf, sort=False)[0].index(
+        "upper"
+    )
 
 
 def make_table_pdf(path, rows):
@@ -53,7 +55,7 @@ TABLE = [["구 분", "시행수탁자", "시공사"], ["상 호", "하나자산�
 def test_tables_true_appends_markdown_of_that_pages_table_after_the_text(tmp_path):
     pdf = tmp_path / "notice.pdf"
     make_table_pdf(pdf, TABLE)
-    t0, t1 = pages(pdf), pages(pdf, tables=True)
+    t0, t1 = read_pages(pdf), read_pages(pdf, tables=True)
     assert t1[0].startswith(t0[0])  # T0 텍스트를 지우지 않는다
     assert "|구 분|시행수탁자|시공사|" in t1[0]
     assert "|상 호|하나자산신탁|아이파크현대산업개발|" in t1[0]  # 머리글과 값이 같은 열에 있다
@@ -63,13 +65,13 @@ def test_tables_true_appends_markdown_of_that_pages_table_after_the_text(tmp_pat
 def test_tables_true_leaves_a_page_without_a_table_as_it_was(tmp_path):
     pdf = tmp_path / "notice.pdf"
     make_table_pdf(pdf, TABLE)
-    assert pages(pdf, tables=True)[1] == pages(pdf)[1]
+    assert read_pages(pdf, tables=True)[1] == read_pages(pdf)[1]
 
 
 def test_tables_default_is_off():
     import inspect
 
-    assert inspect.signature(pages).parameters["tables"].default is False
+    assert inspect.signature(read_pages).parameters["tables"].default is False
 
 
 def test_has_text_is_false_for_a_pdf_with_only_blank_pages_and_true_otherwise(tmp_path):
@@ -96,7 +98,7 @@ def test_pages_reads_a_rotated_page_in_reading_order(tmp_path):
     # 회전을 안 풀면 get_text(sort=True)가 글자를 세로로 훑어 줄이 뒤섞인다
     pdf = tmp_path / "notice.pdf"
     make_rotated_pdf(pdf)
-    lines = pages(pdf)[0].split("\n")
+    lines = read_pages(pdf)[0].split("\n")
     assert lines[0] == "2순위 : ①지역 → ②추첨"
     assert "해당지역 거주자 우선" in lines
 
@@ -105,4 +107,4 @@ def test_pages_leaves_an_unrotated_page_as_it_was(tmp_path):
     pdf = tmp_path / "notice.pdf"
     make_pdf(pdf, ["first page"])
     with pymupdf.open(pdf) as doc:
-        assert pages(pdf)[0] == doc[0].get_text(sort=True)
+        assert read_pages(pdf)[0] == doc[0].get_text(sort=True)

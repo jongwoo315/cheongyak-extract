@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from cheongyak_extract.extract import FIELDS
-from cheongyak_extract.pipeline import SkipDoc, _analyze
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.errors import UnusableNotice
+from cheongyak_extract.pipeline import _analyze
 from cheongyak_extract.report import _state
 
 RAW_DIR = Path("data/raw")
@@ -131,7 +132,7 @@ def regex_cells(
     for pbno in pbnos:
         try:
             doc = _analyze(pbno, raw_dir / pbno, None)
-        except SkipDoc as e:
+        except UnusableNotice as e:
             skipped.append((pbno, str(e)))
             continue
         for f in FIELDS:

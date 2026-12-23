@@ -6,16 +6,13 @@ from cheongyak_extract.extract import (
     BAD_CELL,
     BAD_JSON,
     BAD_PAGE,
-    EMPTY,
     NO_EVIDENCE,
     NO_KEY,
     RULE_BLANKS,
     RULES,
-    Extracted,
-    Extraction,
-    Usage,
     grounded,
 )
+from cheongyak_extract.models import EMPTY_EXTRACTION, Extraction, ExtractionResult, TokenUsage
 from cheongyak_extract.normalize import normalize
 
 COLUMNS = (
@@ -42,15 +39,15 @@ class Doc:
     truth: dict[str, str | None]
     extracted: dict[str, Extraction]
     pages: list[str]
-    blanked: dict[str, str] = field(default_factory=dict)  # 필드 -> 비운 이유
-    usage: Usage | None = None
-    rules: dict[str, Extracted] = field(default_factory=dict)  # 같은 응답에 건 A·B·C안 결과
+    blank_reasons: dict[str, str] = field(default_factory=dict)  # 필드 -> 비운 이유
+    usage: TokenUsage | None = None
+    rules: dict[str, ExtractionResult] = field(default_factory=dict)  # 같은 응답에 건 A·B·C안 결과
 
 
 def with_rule(d: Doc, rule: str) -> Doc:
     """d의 extracted·blanked를 rule안 결과로 바꾼 Doc. d.rules에 없는 안이면 KeyError."""
     r = d.rules[rule]
-    return replace(d, extracted=r.fields, blanked=r.blanked)
+    return replace(d, extracted=r.fields, blank_reasons=r.blank_reasons)
 
 
 @dataclass(frozen=True)
@@ -76,7 +73,7 @@ def _rate(num: int, den: int) -> float | None:
 
 def _state(f: str, d: Doc) -> str | None:
     """정답이 있는 칸의 상태: right / blank / wrong. 정답이 없으면 None."""
-    truth, ex = d.truth.get(f), d.extracted.get(f, EMPTY)
+    truth, ex = d.truth.get(f), d.extracted.get(f, EMPTY_EXTRACTION)
     if _empty(truth):
         return None
     if _empty(ex.value):
@@ -90,7 +87,7 @@ def metrics(docs: list[Doc], fields: tuple[str, ...]) -> list[FieldMetrics]:
         with_truth = correct = blank = wrong = ungrounded = 0
         fabricated = filled_empty = paged = page_ok = 0
         for d in docs:
-            ex = d.extracted.get(f, EMPTY)
+            ex = d.extracted.get(f, EMPTY_EXTRACTION)
             state = _state(f, d)
             if state is None:
                 filled_empty += not _empty(ex.value)
@@ -99,7 +96,7 @@ def metrics(docs: list[Doc], fields: tuple[str, ...]) -> list[FieldMetrics]:
                 correct += state == "right"
                 blank += state == "blank"
                 wrong += state == "wrong"
-                ungrounded += d.blanked.get(f) in RULE_BLANKS
+                ungrounded += d.blank_reasons.get(f) in RULE_BLANKS
             if not _empty(ex.value) and not grounded(ex.evidence, "\n".join(d.pages)):
                 fabricated += 1
             if ex.page is not None:
@@ -172,7 +169,9 @@ def render_wrong(docs: list[Doc], fields: tuple[str, ...]) -> str:
 
 def render_shape_errors(docs: list[Doc]) -> str:
     """응답 모양이 깨져 비운 칸. LLM이 비운 칸과 섞여 보이지 않게 한다. 없으면 빈 문자열."""
-    rows = [(d.pbno, f, why) for d in docs for f, why in d.blanked.items() if why in _SHAPE_ERRORS]
+    rows = [
+        (d.pbno, f, why) for d in docs for f, why in d.blank_reasons.items() if why in _SHAPE_ERRORS
+    ]
     if not rows:
         return ""
     return "\n응답 모양이 깨져 비운 칸:\n\n" + _table(("공고", "필드", "이유"), rows)
@@ -182,7 +181,12 @@ def render_usage(docs: list[Doc]) -> str:
     def n(v: int | None) -> str:
         return "—" if v is None else f"{v:,}"
 
-    rows = [(d.pbno, *(n(x) for x in (d.usage or (None, None)))) for d in docs]
+    rows = [
+        (d.pbno, n(d.usage.input_tokens), n(d.usage.output_tokens))
+        if d.usage
+        else (d.pbno, n(None), n(None))
+        for d in docs
+    ]
     used = [d.usage for d in docs if d.usage]
     rows.append(
         ("합계", n(sum(u.input_tokens for u in used)), n(sum(u.output_tokens for u in used)))
@@ -204,9 +208,10 @@ class _Counts:
                 self.right += state == "right"
                 self.blank += state == "blank"
                 self.wrong += state == "wrong"
-                why = d.blanked.get(f)
+                why = d.blank_reasons.get(f)
                 self.gave += (
-                    not _empty(d.extracted.get(f, EMPTY).value) or why in _GAVE_THEN_BLANKED
+                    not _empty(d.extracted.get(f, EMPTY_EXTRACTION).value)
+                    or why in _GAVE_THEN_BLANKED
                 )
                 self.rule_blanked += why in RULE_BLANKS
 

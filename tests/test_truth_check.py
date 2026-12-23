@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from cheongyak_extract.extract import FIELDS as ALL_FIELDS
+from cheongyak_extract.constants import FIELDS as ALL_FIELDS
 from cheongyak_extract.truth_check import (
     Cell,
     Checked,

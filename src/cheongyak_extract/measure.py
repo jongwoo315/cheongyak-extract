@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from cheongyak_extract.extract import FIELDS
+from cheongyak_extract.constants import FIELDS
 from cheongyak_extract.normalize import normalize
 from cheongyak_extract.truth import parse_truth
 

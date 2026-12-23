@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from cheongyak_extract.compare import parse_pbnos
+from cheongyak_extract.constants import TEXT_MODES
 from cheongyak_extract.fetch import fetch_notices, make_client
 from cheongyak_extract.llm import make_ask, model_from_env
 from cheongyak_extract.measure import measure_normalize
@@ -12,7 +13,6 @@ from cheongyak_extract.pdf_fields import (
     check_pdf_labels,
     evaluate_pdf,
 )
-from cheongyak_extract.pdf_text import TEXT_MODES
 from cheongyak_extract.pipeline import evaluate, run
 from cheongyak_extract.raw_check import check_raw
 from cheongyak_extract.resident_bound import report as resident_bound_report

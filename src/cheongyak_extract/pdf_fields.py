@@ -11,25 +11,15 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from cheongyak_extract.extract import (
-    BAD_CELL,
-    BAD_JSON,
-    NO_KEY,
-    Ask,
-    Extraction,
-    FieldSet,
-    _blank,
-    _squash,
-    extract,
-    grounded,
-)
-from cheongyak_extract.llm import BadResponse, ContextExceeded
+from cheongyak_extract.constants import INCOME, PDF_FIELDS, RESALE, RESIDENT
+from cheongyak_extract.errors import BadResponse, ContextExceeded
+from cheongyak_extract.extract import BAD_CELL, BAD_JSON, NO_KEY, FieldSet, extract, grounded
+from cheongyak_extract.models import Ask, Extraction
 from cheongyak_extract.pdf_text import has_text
-from cheongyak_extract.pdf_text import pages as pdf_pages
+from cheongyak_extract.pdf_text import read_pages as pdf_pages
 from cheongyak_extract.raw_check import scan
 from cheongyak_extract.report import _table
-
-RESALE, RESIDENT, INCOME = PDF_FIELDS = ("전매제한 기간", "거주지 우선 비율", "신혼부부 소득 기준")
+from cheongyak_extract.utils.text import is_blank, remove_whitespace
 
 NOTICES, TUNE = 50, 20  # 공고 50건 중 앞 20건이 다듬는 공고, 나머지 30건이 재는 공고
 SEED = 152
@@ -163,7 +153,7 @@ _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
 def _months(piece: str) -> int | None:
-    if _squash(piece) == "없음":
+    if remove_whitespace(piece) == "없음":
         return 0
     years, months = _YEARS.findall(piece), _MONTHS.findall(piece)
     if not years and not months:
@@ -179,7 +169,7 @@ def normal_form(field: str, value: str | None) -> str | None:
     """비교용 정규형. 못 읽으면 None. 꼴은 설계 §필드 3개의 뜻 표."""
     if field not in PDF_FIELDS:
         raise ValueError(f"세 필드가 아니다: {field!r}")
-    if _blank(value):
+    if is_blank(value):
         return None
     if field == RESALE:
         found = [_months(p) for p in value.split(",")]
@@ -207,13 +197,13 @@ def _resident_shape_ok(value: str) -> bool:
     0%인 지역은 쓰지 않는다. `해당지역 100%`를 다른 토막과 섞지 않는다.
     한 지역 100%는 `해당지역 100%`로 쓴다.
     """
-    if _squash(value) == "해당지역100%":
+    if remove_whitespace(value) == "해당지역100%":
         return True
     parts = value.split("/")
     if len(parts) < 2 or any(not _ONE_REGION.fullmatch(p.strip()) for p in parts):
         return False
     return all(float(x) != 0 for x in _PERCENT.findall(value)) and not any(
-        _squash(p) == "해당지역100%" for p in parts
+        remove_whitespace(p) == "해당지역100%" for p in parts
     )
 
 
@@ -229,7 +219,7 @@ def number_problems(field: str, value: str, quote: str) -> list[str]:
     경우의 약속이라 quote에 100이 없어도 된다. `없음`은 숫자가 없으므로 quote에서 「전매」 뒤
     숫자 없이 가까이 「없」이 있는지 본다.
     """
-    flat, text = _squash(value), _squash(quote)
+    flat, text = remove_whitespace(value), remove_whitespace(quote)
     if field == RESIDENT and flat == "해당지역100%":
         return []
     if flat == "없음":
@@ -444,7 +434,7 @@ def _check_cell(where: str, raw: object) -> dict:
     has_value = raw["value"] is not None
     if has_value != (raw["quote"] is not None) or has_value != (page is not None):
         raise ValueError(f"{where}: value·quote·page는 모두 있거나 모두 null이어야 한다")
-    if not has_value and _blank(raw["note"]):
+    if not has_value and is_blank(raw["note"]):
         raise ValueError(f"{where}: 값이 null인 칸은 note에 찾아본 쪽을 적는다")
     return raw
 
@@ -554,8 +544,8 @@ _BLOCK_SETS = {
 
 def cell_state(field: str, truth: str | None, got: str | None) -> str:
     if truth is None:
-        return NULL_BLANK if _blank(got) else NULL_FILLED
-    if _blank(got):
+        return NULL_BLANK if is_blank(got) else NULL_FILLED
+    if is_blank(got):
         return BLANK
     want = normal_form(field, truth)
     return RIGHT if want is not None and normal_form(field, got) == want else OTHER
@@ -889,11 +879,11 @@ def _extract_notice(
     else:
         got = extract(pages, resident_ask, fields=RESIDENT_FULL_SET)
         source = FROM_WHOLE
-    fields, blanked, tokens = dict(got.fields), dict(got.blanked), _used(resident_ask)
+    fields, blanked, tokens = dict(got.fields), dict(got.blank_reasons), _used(resident_ask)
     if others:
         more = extract(pages, ask, fields=TWO_FIELD_SET)
         fields.update(more.fields)
-        blanked.update(more.blanked)
+        blanked.update(more.blank_reasons)
         tokens += _used(ask)
     return fields, blanked, source, tokens
 

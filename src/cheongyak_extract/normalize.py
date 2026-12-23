@@ -6,7 +6,7 @@
 import re
 from collections.abc import Callable
 
-from cheongyak_extract.extract import KIND
+from cheongyak_extract.constants import FIELD_KINDS
 
 _DATE = re.compile(r"(?<!\d)(\d{4})\s*[-.]\s*(\d{1,2})\s*[-.]\s*(\d{1,2})(?!\d)")
 # 끝 연도를 생략한 범위(2026.11.10~11.11)는 날짜 하나로 읽지 않는다
@@ -77,5 +77,5 @@ def normalize(field: str, value: str | None) -> str | None:
     v = (value or "").strip()
     if not v:
         return None
-    fn = KINDS.get(KIND.get(field, ""))
+    fn = KINDS.get(FIELD_KINDS.get(field, ""))
     return (fn(v) if fn else None) or v

@@ -7,10 +7,12 @@ from typing import NamedTuple
 
 import httpx
 
-from cheongyak_extract.extract import DEFAULT_RULE, FIELDS, Ask, extract_rules
-from cheongyak_extract.fetch import LIST_URL, PAUSE_SECONDS, Skipped, download, parse_list
-from cheongyak_extract.llm import BadResponse, ContextExceeded
-from cheongyak_extract.pdf_text import pages
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.errors import BadResponse, ContextExceeded, Skipped, UnusableNotice
+from cheongyak_extract.extract import DEFAULT_RULE, extract_rules
+from cheongyak_extract.fetch import LIST_URL, PAUSE_SECONDS, download, parse_list
+from cheongyak_extract.models import Ask
+from cheongyak_extract.pdf_text import read_pages as pages
 from cheongyak_extract.regex_extract import regex_extract
 from cheongyak_extract.report import (
     Doc,
@@ -36,10 +38,6 @@ class Result(NamedTuple):
     skipped: list[tuple[str, str]]  # (pblancNo, 이유)
 
 
-class SkipDoc(Exception):
-    """이 공고만 건너뛴다. 메시지가 리포트에 적힌다."""
-
-
 def _analyze(pbno: str, out: Path, ask: Ask | None, sort: bool = True, mode: str = "T0") -> Doc:
     """out(data/raw/<pbno>/)의 detail.html·notice.pdf로 추출하고 Doc을 만든다. mode는 T0·T1.
 
@@ -47,25 +45,25 @@ def _analyze(pbno: str, out: Path, ask: Ask | None, sort: bool = True, mode: str
     """
     for name in ("detail.html", "notice.pdf"):
         if not (out / name).exists():
-            raise SkipDoc(f"{name} 없음")
+            raise UnusableNotice(f"{name} 없음")
     try:
         text = pages(out / "notice.pdf", sort=sort, tables=mode == "T1")
     except Exception as e:  # 열기·텍스트 뽑기 실패가 한 가지 예외가 아니다(#146 리뷰 13)
-        raise SkipDoc(f"PDF를 열 수 없음: {e}") from e
+        raise UnusableNotice(f"PDF를 열 수 없음: {e}") from e
     if not any(t.strip() for t in text):
-        raise SkipDoc("텍스트 없음(스캔 PDF로 보임)")
+        raise UnusableNotice("텍스트 없음(스캔 PDF로 보임)")
     truth = parse_truth((out / "detail.html").read_text(encoding="utf-8"))
     if ask is None:
         return Doc(pbno, truth, regex_extract(text), text)
     try:
         by_rule = extract_rules(text, ask)
     except ContextExceeded as e:
-        raise SkipDoc(f"컨텍스트 한도 초과: {e}") from e
+        raise UnusableNotice(f"컨텍스트 한도 초과: {e}") from e
     except BadResponse as e:  # 이 공고의 응답만 못 쓴다. 인증·한도 오류는 잡지 않고 멈춘다
-        raise SkipDoc(f"LLM 응답을 쓸 수 없음: {e}") from e
+        raise UnusableNotice(f"LLM 응답을 쓸 수 없음: {e}") from e
     got = by_rule[DEFAULT_RULE]
     usage = getattr(ask, "last_usage", None)
-    return Doc(pbno, truth, got.fields, text, got.blanked, usage, by_rule)
+    return Doc(pbno, truth, got.fields, text, got.blank_reasons, usage, by_rule)
 
 
 def _body(docs: list[Doc], ask: Ask | None) -> str:
@@ -146,7 +144,7 @@ def run(
             continue
         try:
             docs.append(_analyze(pbno, out, ask))
-        except SkipDoc as e:
+        except UnusableNotice as e:
             skipped.append((pbno, str(e)))
     return _report("run 리포트", {"T0": docs}, skipped, report_path, ask)
 
@@ -170,7 +168,7 @@ def evaluate(
         for mode in modes:
             try:
                 by_mode[mode].append(_analyze(pbno, raw_dir / pbno, ask, sort, mode))
-            except SkipDoc as e:
+            except UnusableNotice as e:
                 why = f"{raw_dir / pbno}: {e}"
                 skipped.append((pbno, f"{mode}: {why}" if len(modes) > 1 else why))
     return _report("eval 리포트", by_mode, skipped, report_path, ask)

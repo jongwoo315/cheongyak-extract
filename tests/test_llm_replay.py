@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from cheongyak_extract import extract as ex_reason
-from cheongyak_extract.extract import FIELDS, RULES, build_prompt, extract
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.extract import RULES, build_prompt, extract
 
 LLM_FIXTURES = Path(__file__).parent / "fixtures" / "llm"
 TUNE_NOTICES = (
@@ -65,7 +66,7 @@ def test_recorded_response_has_strict_shape(pbno):
 def test_replay_passes_every_filter_rule_and_keeps_all_eight_fields(pbno, rule):
     text, body = load(pbno)
     out = extract(pages_from_evidence(body), lambda prompt: text, rule)
-    assert out.blanked == {}
+    assert out.blank_reasons == {}
     assert tuple(out.fields) == FIELDS
     for f in FIELDS:
         got = out.fields[f]
@@ -77,14 +78,14 @@ def test_replay_passes_every_filter_rule_and_keeps_all_eight_fields(pbno, rule):
 def test_replay_under_b_blanks_only_values_missing_from_their_evidence(pbno):
     text, body = load(pbno)
     out = extract(pages_from_evidence(body), lambda prompt: text, "B")
-    squash = ex_reason._squash
+    squash = ex_reason.remove_whitespace
     expected = {f for f in FIELDS if squash(body[f]["value"]) not in squash(body[f]["evidence"])}
-    assert set(out.blanked) == expected
-    assert set(out.blanked.values()) <= {ex_reason.VALUE_NOT_IN_EVIDENCE}
+    assert set(out.blank_reasons) == expected
+    assert set(out.blank_reasons.values()) <= {ex_reason.VALUE_NOT_IN_EVIDENCE}
 
 
 def test_replay_has_values_that_are_not_in_their_evidence_so_the_b_test_is_not_vacuous():
-    squash = ex_reason._squash
+    squash = ex_reason.remove_whitespace
     missing = [
         (pbno, f)
         for pbno in TUNE_NOTICES
@@ -102,5 +103,5 @@ def test_replay_blanks_a_cell_when_neither_its_evidence_nor_its_value_is_on_the_
     body["계약일"]["evidence"] = "원문에 없는 문장"
     body["계약일"]["value"] = "원문에 없는 값"
     out = extract(pages, lambda prompt: json.dumps(body, ensure_ascii=False), rule)
-    assert "계약일" in out.blanked
+    assert "계약일" in out.blank_reasons
     assert out.fields["계약일"].value is None

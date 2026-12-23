@@ -1,12 +1,12 @@
 import pytest
 
-from cheongyak_extract.extract import FIELDS, KIND
+from cheongyak_extract.constants import FIELD_KINDS, FIELDS
 from cheongyak_extract.normalize import KINDS, normalize
 
 
 def test_every_field_has_a_known_kind():
-    assert set(KIND) == set(FIELDS)
-    assert set(KIND.values()) <= set(KINDS)
+    assert set(FIELD_KINDS) == set(FIELDS)
+    assert set(FIELD_KINDS.values()) <= set(KINDS)
 
 
 @pytest.mark.parametrize(

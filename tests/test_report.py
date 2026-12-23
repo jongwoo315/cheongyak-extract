@@ -1,7 +1,8 @@
 import pytest
 
 from cheongyak_extract import extract as ex
-from cheongyak_extract.extract import FIELDS, Extraction, Usage
+from cheongyak_extract.constants import FIELDS
+from cheongyak_extract.models import Extraction, ExtractionResult, TokenUsage
 from cheongyak_extract.report import (
     Doc,
     metrics,
@@ -142,8 +143,8 @@ def test_wrong_table_says_none_when_no_wrong_cells():
 
 def test_usage_table_has_per_doc_rows_and_total():
     docs = [
-        Doc("p1", {}, {}, ["p"], usage=Usage(1000, 50)),
-        Doc("p2", {}, {}, ["p"], usage=Usage(2500, 70)),
+        Doc("p1", {}, {}, ["p"], usage=TokenUsage(1000, 50)),
+        Doc("p2", {}, {}, ["p"], usage=TokenUsage(2500, 70)),
         Doc("p3", {}, {}, ["p"]),  # 토큰 수를 모르는 공고(가짜 ask)
     ]
     md = render_usage(docs)
@@ -217,16 +218,16 @@ NOV = (EMPTY, ex.NO_VALUE)
 def rule_doc(pbno, truth, by_rule):
     """by_rule: {안: (Extraction, 비운 이유 또는 None)}. 고른 안은 A."""
     rules = {
-        r: ex.Extracted({"f": e}, {"f": why} if why else {}) for r, (e, why) in by_rule.items()
+        r: ExtractionResult({"f": e}, {"f": why} if why else {}) for r, (e, why) in by_rule.items()
     }
-    return Doc(pbno, {"f": truth}, rules["A"].fields, ["p"], rules["A"].blanked, rules=rules)
+    return Doc(pbno, {"f": truth}, rules["A"].fields, ["p"], rules["A"].blank_reasons, rules=rules)
 
 
 def test_with_rule_swaps_in_that_rules_cells_and_reasons():
     ok = Extraction("A", "foo", 1)
     d = rule_doc("a", "A", {"A": NIP, "B": NIP, "C": OK})
     c = with_rule(d, "C")
-    assert c.extracted == {"f": ok} and c.blanked == {}
+    assert c.extracted == {"f": ok} and c.blank_reasons == {}
     assert with_rule(d, "A") == d
 
 
@@ -292,8 +293,8 @@ def mode_doc(pbno, company_wrong, tokens):
     """시행사 하나. company_wrong이면 정답과 다른 값을 채운 칸이다."""
     value = "다른회사" if company_wrong else "A"
     e = Extraction(value, "foo", 1)
-    rules = {r: ex.Extracted({"시행사": e}, {}) for r in ex.RULES}
-    return Doc(pbno, {"시행사": "A"}, rules["C"].fields, ["foo"], {}, Usage(tokens, 5), rules)
+    rules = {r: ExtractionResult({"시행사": e}, {}) for r in ex.RULES}
+    return Doc(pbno, {"시행사": "A"}, rules["C"].fields, ["foo"], {}, TokenUsage(tokens, 5), rules)
 
 
 def test_mode_table_puts_modes_side_by_side_with_company_wrong_cells_and_input_tokens():
